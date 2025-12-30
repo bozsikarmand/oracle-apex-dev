@@ -1,0 +1,160 @@
+services:
+  baw-oracle-database:
+    image: ${ENV_DB_IMAGE:-container-registry.oracle.com/database/free:latest}
+    container_name: apex-oracle-database
+    hostname: oracle-db
+    ports:
+      - "${ENV_DB_PORT_LISTENER:-1521}:1521"
+      - "${ENV_DB_PORT_EM:-5500}:5500"
+    environment:
+      - TZ=${ENV_TIME_ZONE:-Europe/Budapest}
+      - ORACLE_SID=${ENV_DB_SID:-FREE}
+      - ORACLE_PDB=${ENV_DB_SERVICE:-FREEPDB1}
+      - ORACLE_PWD=${ENV_DB_PASSWORD}
+      - ORACLE_CHARACTERSET=${ENV_DB_CHARACTERSET:-AL32UTF8}
+      # APEX Installation Settings
+      - BAW_APEX_ADMIN_USERNAME=${ENV_APEX_ADMIN_USERNAME:-ADMIN}
+      - BAW_APEX_ADMIN_PASSWORD=${ENV_APEX_ADMIN_PASSWORD}
+      - BAW_APEX_EMAIL=${ENV_APEX_EMAIL:-admin@localhost}
+      # Developer Workspace Settings
+      - BAW_DEV_WORKSPACE=${ENV_DEV_WORKSPACE:-}
+      - BAW_DEV_USERNAME=${ENV_DEV_USERNAME:-}
+      - BAW_DEV_EMAIL=${ENV_DEV_EMAIL:-}
+      - BAW_DEV_PASSWORD=${ENV_DEV_PASSWORD:-}
+      # Custom Schema Settings (for install-custom-schema.sh)
+      - BAW_DB_HOST=localhost
+      - BAW_DB_PORT=1521
+      - BAW_DB_SERVICE=${ENV_DB_SERVICE:-FREEPDB1}
+      - BAW_DB_PASSWORD=${ENV_DB_PASSWORD}
+      - BAW_DB_ADMIN_USER=${ENV_DB_ADMIN_USER:-system}
+      - BAW_WORKSPACE_SCHEMA=${ENV_BAW_WORKSPACE_SCHEMA:-DEV_WORKSPACE}
+      - BAW_WORKSPACE_PASSWORD=${ENV_BAW_WORKSPACE_PASSWORD:-}
+      - BAW_LIB_PASSWORD=${ENV_BAW_LIB_PASSWORD:-}
+      - BAW_LIB_LOG_PASSWORD=${ENV_BAW_LIB_LOG_PASSWORD:-}
+      - BAW_CONTAINER_NAME=${ENV_BAW_CONTAINER_NAME:-FREEPDB1}
+    volumes:
+      - apex_oracle_vol:/opt/oracle/oradata:Z
+      - ./src/sql:/opt/oracle/sql:Z
+    healthcheck:
+      test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
+      interval: 30s
+      timeout: 30s
+      retries: 10
+      start_period: 300s
+    networks:
+      - apex_network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "${ENV_DB_CPU_LIMIT:-2}"
+          memory: "${ENV_DB_MEMORY_LIMIT:-4g}"
+        reservations:
+          cpus: "1"
+          memory: "2g"
+
+  baw-oracle-server:
+    image: apex-oracle-server:latest
+    build:
+      context: ./
+      dockerfile: ${ENV_DOCKERFILE:-Dockerfile.oraclelinux9}
+      args:
+        SRC_ORACLE_SQLCL: ${ENV_SRC_ORACLE_SQLCL}
+        SRC_ORACLE_SQLPLUS: ${ENV_SRC_ORACLE_SQLPLUS}
+        SRC_ORACLE_APEX: ${ENV_SRC_ORACLE_APEX}
+        SRC_ORACLE_ORDS: ${ENV_SRC_ORACLE_ORDS}
+        SRC_ORACLE_INSTANTCLIENT: ${ENV_SRC_ORACLE_INSTANTCLIENT}
+        INSTALL_APEX: ${ENV_INSTALL_APEX:-true}
+        ORDS_DEPLOYMENT_MODE: ${ENV_ORDS_DEPLOYMENT_MODE:-standalone}
+    container_name: apex-oracle-server
+    hostname: apex-server
+    ports:
+      - "${ENV_SERVER_PORT:-3000}:3000"
+      - "${ENV_APEX_HTTPS_PORT:-9443}:9443"
+      - "${ENV_MCP_PORT:-3001}:3001"
+    depends_on:
+      baw-oracle-database:
+        condition: service_healthy
+    environment:
+      - TZ=${ENV_TIME_ZONE:-Europe/Budapest}
+      - BAW_DB_CLIENT=${ENV_DB_CLIENT:-/opt/oracle/instantclient}
+      - BAW_DB_CONNECT_STRING=oracle-db:1521/${ENV_DB_SERVICE:-FREEPDB1}
+      - BAW_DB_HOST=oracle-db
+      - BAW_DB_PORT=1521
+      - BAW_DB_SERVICE=${ENV_DB_SERVICE:-FREEPDB1}
+      - BAW_DB_SID=${ENV_DB_SID:-FREE}
+      - BAW_DB_USER=${ENV_DB_USER:-system}
+      - BAW_DB_MCP_USER=${ENV_DB_MCP_USER:-baw_ai}
+      - BAW_DB_PASSWORD=${ENV_DB_PASSWORD}
+      - BAW_DB_PASS=${ENV_DB_PASSWORD}
+      - BAW_DB_POOL_MIN=${ENV_DB_POOL_MIN:-1}
+      - BAW_DB_POOL_MAX=${ENV_DB_POOL_MAX:-5}
+      - BAW_DB_POOL_INCREMENT=${ENV_DB_POOL_INCREMENT:-1}
+      - BAW_APEX_DEFAULT_WORKSPACE=${ENV_APEX_DEFAULT_WORKSPACE:-DEV}
+      - BAW_APEX_ADMIN_USERNAME=${ENV_APEX_ADMIN_USERNAME:-ADMIN}
+      - BAW_APEX_ADMIN_PASSWORD=${ENV_APEX_ADMIN_PASSWORD}
+      - BAW_APEX_EMAIL=${ENV_APEX_EMAIL:-admin@localhost}
+      - BAW_APEX_PUBLIC_USER_PASSWORD=${ENV_APEX_PUBLIC_USER_PASSWORD:-}
+      - BAW_APEX_LISTENER_PASSWORD=${ENV_APEX_LISTENER_PASSWORD:-}
+      - BAW_APEX_REST_PUBLIC_USER_PASSWORD=${ENV_APEX_REST_PUBLIC_USER_PASSWORD:-}
+      - BAW_AUTO_INSTALL_APEX_ON_STARTUP=${ENV_AUTO_INSTALL_APEX_ON_STARTUP:-true}
+      - BAW_SHOW_APEX_INSTALL_LOGS=${ENV_SHOW_APEX_INSTALL_LOGS:-true}
+      - BAW_APEX_INSTALL_TIMEOUT=${ENV_APEX_INSTALL_TIMEOUT:-600}
+      - BAW_STARTUP_WAIT_FOR_DB=${ENV_STARTUP_WAIT_FOR_DB:-true}
+      - BAW_STARTUP_DB_WAIT_TIMEOUT=${ENV_STARTUP_DB_WAIT_TIMEOUT:-120}
+      - BAW_STARTUP_DB_WAIT_INTERVAL=${ENV_STARTUP_DB_WAIT_INTERVAL:-5}
+      - BAW_SSL_HOSTNAME=${ENV_SSL_HOSTNAME:-localhost}
+      - BAW_HTTPS_PORT=9443
+      - BAW_ORDS_DEPLOYMENT_MODE=${ENV_ORDS_DEPLOYMENT_MODE:-standalone}
+      - BAW_SECRETS_PROVIDER=${ENV_SECRETS_PROVIDER:-env}
+      - BAW_TOMCAT_VERSION=${ENV_TOMCAT_VERSION:-10.1.31}
+      # Developer Workspace Settings
+      - BAW_DEV_WORKSPACE=${ENV_DEV_WORKSPACE:-}
+      - BAW_DEV_USERNAME=${ENV_DEV_USERNAME:-}
+      - BAW_DEV_EMAIL=${ENV_DEV_EMAIL:-}
+      - BAW_DEV_PASSWORD=${ENV_DEV_PASSWORD:-}
+      # Custom Schema Settings (BAW packages)
+      - BAW_INSTALL_CUSTOM_SCHEMA=${ENV_INSTALL_CUSTOM_SCHEMA:-true}
+      - BAW_WORKSPACE_SCHEMA=${ENV_BAW_WORKSPACE_SCHEMA:-DEV_WORKSPACE}
+      - BAW_WORKSPACE_PASSWORD=${ENV_BAW_WORKSPACE_PASSWORD:-}
+      - BAW_LIB_PASSWORD=${ENV_BAW_LIB_PASSWORD:-}
+      - BAW_LIB_LOG_PASSWORD=${ENV_BAW_LIB_LOG_PASSWORD:-}
+      - BAW_CONTAINER_NAME=${ENV_BAW_CONTAINER_NAME:-FREEPDB1}
+      - BAW_DB_ADMIN_USER=${ENV_DB_ADMIN_USER:-system}
+    volumes:
+      - apex_logs_vol:/home/oracle/logs:Z
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "curl", "-fsk", "https://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    restart: unless-stopped
+    networks:
+      - apex_network
+    deploy:
+      resources:
+        limits:
+          cpus: "${ENV_SERVER_CPU_LIMIT:-3.0}"
+          memory: "${ENV_SERVER_MEMORY_LIMIT:-4g}"
+        reservations:
+          cpus: "0.25"
+          memory: "256M"
+
+networks:
+  apex_network:
+    name: apex_network
+    driver: bridge
+
+volumes:
+  apex_oracle_vol:
+    driver: local
+    name: apex_oracle_vol
+  apex_logs_vol:
+    driver: local
+    name: apex_logs_vol

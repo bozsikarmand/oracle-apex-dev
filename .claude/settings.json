@@ -1,0 +1,132 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash\\(.*sqlplus.*ALTER.*DROP.*\\)|Bash\\(.*sqlplus.*TRUNCATE.*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Deny: Destructive SQL operations (DROP, TRUNCATE) require manual execution' 1>&2; exit 2\""
+          }
+        ]
+      },
+      {
+        "matcher": "Write\\(.env.*\\)|Edit\\(.env.*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Deny: .env file modifications are not allowed' 1>&2; exit 2\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash\\(.*rm -rf.*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Deny: destructive rm -rf commands require manual execution' 1>&2; exit 2\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash\\(.*rm .*\\)|Bash\\(.*rmdir.*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Warning: File deletion detected. Ensure this is intentional.' 1>&2\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash\\(.*mv .*\\)|Bash\\(.*cp .*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Warning: File move/copy detected. Verify paths are correct.' 1>&2\""
+          }
+        ]
+      },
+      {
+        "matcher": "Write\\(.*\\.sql\\)|Edit\\(.*\\.sql\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"git diff --quiet || echo 'Reminder: Uncommitted changes exist. Consider committing before major modifications.' 1>&2\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash\\(.*podman.*rm.*-v.*\\)|Bash\\(.*podman.*volume.*rm.*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Warning: Podman volume removal detected. This will delete persistent data.' 1>&2\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash\\(.*podman.*system.*prune.*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Deny: podman system prune requires manual execution' 1>&2; exit 2\""
+          }
+        ]
+      },
+      {
+        "matcher": "Write\\(.*config/.*\\)|Edit\\(.*config/.*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Warning: Config file modification. Restart containers if needed.' 1>&2\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash\\(.*bws.*secret.*delete.*\\)|Bash\\(.*infisical.*secrets.*delete.*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Deny: Secret deletion requires manual execution' 1>&2; exit 2\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash\\(podman-compose.*up.*\\)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"echo 'Reminder: Check container logs with: podman logs -f <container-name>' 1>&2\""
+          }
+        ]
+      }
+    ]
+  },
+  "allowedTools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Edit",
+    "Write",
+    "Bash(podman:*)",
+    "Bash(podman-compose:*)",
+    "Bash(git:*)",
+    "Bash(ls:*)",
+    "Bash(cat:*)",
+    "Bash(head:*)",
+    "Bash(tail:*)",
+    "Bash(grep:*)",
+    "Bash(find:*)",
+    "Bash(tree:*)",
+    "Bash(openssl:*)",
+    "Bash(chmod:*)",
+    "Bash(mkdir:*)",
+    "Bash(bws:secret:list)",
+    "Bash(bws:secret:get)",
+    "Bash(bws:project:list)",
+    "Bash(infisical:secrets)",
+    "Bash(infisical:run)"
+  ]
+}
