@@ -167,7 +167,13 @@ EOF
 )
 
 if [ "${ORDS_INSTALLED}" != "0" ] && [ -n "${ORDS_INSTALLED}" ] && [ -f "${ORDS_CONFIG}/databases/default/pool.xml" ]; then
-    log_warn "ORDS already installed, skipping installation..."
+    log_warn "ORDS already installed, checking configuration..."
+
+    # Ensure plsql.gateway.mode is set to proxied even for existing installations
+    if ! grep -q "plsql.gateway.mode" "${ORDS_CONFIG}/databases/default/pool.xml" 2>/dev/null; then
+        log_info "Adding plsql.gateway.mode setting..."
+        /opt/oracle/ords/bin/ords --config ${ORDS_CONFIG} config set plsql.gateway.mode proxied
+    fi
 else
     log_info "Running ORDS installation..."
     cd ${ORDS_CONFIG}
@@ -191,6 +197,10 @@ EOINPUT
         tail -20 /tmp/ords_install_output.log
         exit 1
     fi
+
+    # Ensure plsql.gateway.mode is set to proxied (critical for APEX login to work)
+    log_info "Setting plsql.gateway.mode to proxied..."
+    /opt/oracle/ords/bin/ords --config ${ORDS_CONFIG} config set plsql.gateway.mode proxied
 
     log_success "ORDS installed successfully"
 fi
@@ -315,10 +325,26 @@ if [ -f "$SSL_SETUP_SCRIPT" ]; then
                 TOMCAT_SETUP_SCRIPT="$SCRIPT_DIR/../admin/setup-tomcat.sh"
                 if [ -f "$TOMCAT_SETUP_SCRIPT" ]; then
                     pkill -9 -f "java.*ords" 2>/dev/null || true
+                    pkill -9 -f "catalina" 2>/dev/null || true
+                    sleep 2
                     bash "$TOMCAT_SETUP_SCRIPT"
                     if [ $? -eq 0 ]; then
+                        log_info "Starting Tomcat..."
                         /usr/local/bin/start-tomcat
-                        USE_HTTPS=true
+                        # Wait for Tomcat to fully initialize
+                        log_info "Waiting for Tomcat to initialize..."
+                        for i in {1..30}; do
+                            if curl -sk -o /dev/null -w "%{http_code}" "https://localhost:${HTTPS_PORT}/ords/" 2>/dev/null | grep -qE "200|302|404"; then
+                                log_success "Tomcat started successfully"
+                                USE_HTTPS=true
+                                break
+                            fi
+                            sleep 2
+                        done
+                        if [ "$USE_HTTPS" != "true" ]; then
+                            log_warn "Tomcat may still be starting - check logs with: tail -f /opt/tomcat/logs/catalina.out"
+                            USE_HTTPS=true
+                        fi
                     fi
                 fi
                 ;;

@@ -165,6 +165,7 @@ ords/secrets/
 # Logs & Temporary Files
 # ===========================================
 *.log
+log/
 logs/
 tmp/
 temp/

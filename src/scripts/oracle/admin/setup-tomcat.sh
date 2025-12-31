@@ -365,6 +365,15 @@ export CATALINA_HOME=${TOMCAT_HOME}
 export JAVA_HOME=\$(readlink -f /usr/bin/java | sed 's:/bin/java::')
 export JAVA_OPTS="-Xms512m -Xmx2g -Djava.security.egd=file:/dev/./urandom"
 
+# Check if Tomcat is already running
+if pgrep -f "org.apache.catalina.startup.Bootstrap" > /dev/null 2>&1; then
+    echo "Tomcat is already running!"
+    pgrep -f "org.apache.catalina.startup.Bootstrap" -a
+    echo ""
+    echo "Use stop-tomcat first if you want to restart"
+    exit 0
+fi
+
 echo "Starting Tomcat..."
 echo "  CATALINA_HOME: \$CATALINA_HOME"
 echo "  JAVA_HOME: \$JAVA_HOME"

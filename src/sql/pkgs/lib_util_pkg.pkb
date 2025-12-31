@@ -35,7 +35,7 @@ as
    * Converts BLOB to file for download
    */
   function blob_to_file(
-    p_blob in blob nocopy
+    p_blob in blob
     , p_filename in varchar2
     , p_mime_type in varchar2 default 'application/octet-stream'
   ) return blob
@@ -66,7 +66,7 @@ as
    * Converts file to BLOB
    */
   function file_to_blob(
-    p_file_content in blob nocopy
+    p_file_content in blob
   ) return blob
   is
   begin
@@ -95,7 +95,7 @@ as
    * Converts CLOB to BLOB
    */
   function clob_to_blob(
-    p_clob in clob nocopy
+    p_clob in clob
   ) return blob
   is
     l_blob blob;
@@ -133,7 +133,7 @@ as
    * Converts BLOB to CLOB
    */
   function blob_to_clob(
-    p_blob in blob nocopy
+    p_blob in blob
   ) return clob
   is
     l_clob clob;

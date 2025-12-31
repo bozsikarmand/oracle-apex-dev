@@ -60,6 +60,21 @@ WORKSPACE_PASSWORD="${BAW_WORKSPACE_PASSWORD:-${DEV_PASSWORD:-${ORACLE_PWD}}}"
 LIB_PASSWORD="${BAW_LIB_PASSWORD:-${ORACLE_PWD}}"
 LIB_LOG_PASSWORD="${BAW_LIB_LOG_PASSWORD:-${ORACLE_PWD}}"
 
+################################################################################
+# Password escaping function for SQL strings
+# Escapes single quotes by doubling them (SQL standard)
+################################################################################
+escape_sql_password() {
+    local password="$1"
+    # Escape single quotes by doubling them
+    echo "${password//\'/\'\'}"
+}
+
+# Create escaped versions of passwords for use in SQL
+APEX_PASSWORD_SQL=$(escape_sql_password "$APEX_PASSWORD")
+DEV_PASSWORD_SQL=$(escape_sql_password "$DEV_PASSWORD")
+WORKSPACE_PASSWORD_SQL=$(escape_sql_password "$WORKSPACE_PASSWORD")
+
 # Validate critical settings
 if [ -z "$SYS_PASSWORD" ]; then
     log_error "ORACLE_PWD is not set!"
@@ -347,7 +362,7 @@ BEGIN
     APEX_UTIL.CREATE_USER(
         p_user_name => '${APEX_ADMIN_USERNAME}',
         p_email_address => '${APEX_EMAIL}',
-        p_web_password => '${APEX_PASSWORD}',
+        p_web_password => '${APEX_PASSWORD_SQL}',
         p_developer_privs => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
         p_change_password_on_first_use => 'N'
     );
@@ -359,7 +374,7 @@ END;
 
 -- Unlock APEX accounts
 ALTER USER APEX_PUBLIC_USER ACCOUNT UNLOCK;
-ALTER USER APEX_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD}";
+ALTER USER APEX_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD_SQL}";
 ALTER USER APEX_PUBLIC_ROUTER ACCOUNT UNLOCK;
 
 BEGIN
@@ -393,7 +408,7 @@ BEGIN
     SELECT COUNT(*) INTO v_user_exists FROM dba_users WHERE username = UPPER('${DEV_WORKSPACE}');
 
     IF v_user_exists = 0 THEN
-        EXECUTE IMMEDIATE 'CREATE USER ${DEV_WORKSPACE} IDENTIFIED BY "${WORKSPACE_PASSWORD}"';
+        EXECUTE IMMEDIATE 'CREATE USER ${DEV_WORKSPACE} IDENTIFIED BY "${WORKSPACE_PASSWORD_SQL}"';
         EXECUTE IMMEDIATE 'GRANT CONNECT, RESOURCE TO ${DEV_WORKSPACE}';
         EXECUTE IMMEDIATE 'GRANT CREATE VIEW TO ${DEV_WORKSPACE}';
         EXECUTE IMMEDIATE 'GRANT CREATE SYNONYM TO ${DEV_WORKSPACE}';
@@ -419,6 +434,7 @@ EOSQL
     # Create APEX workspace
     $SQL_TOOL / as sysdba <<EOSQL
 ALTER SESSION SET CONTAINER=FREEPDB1;
+SET SERVEROUTPUT ON SIZE UNLIMITED
 
 DECLARE
     v_workspace_id NUMBER;
@@ -427,18 +443,20 @@ BEGIN
         SELECT workspace_id INTO v_workspace_id
         FROM apex_workspaces
         WHERE workspace = '${DEV_WORKSPACE}';
-        DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} already exists');
+        DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} already exists (ID: ' || v_workspace_id || ')');
     EXCEPTION
         WHEN NO_DATA_FOUND THEN
             APEX_INSTANCE_ADMIN.ADD_WORKSPACE(
-                p_workspace_id   => NULL,
-                p_workspace      => '${DEV_WORKSPACE}',
-                p_primary_schema => '${DEV_WORKSPACE}',
+                p_workspace         => '${DEV_WORKSPACE}',
+                p_primary_schema    => '${DEV_WORKSPACE}',
                 p_additional_schemas => NULL
             );
-            DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} created');
+
             SELECT workspace_id INTO v_workspace_id
-            FROM apex_workspaces WHERE workspace = '${DEV_WORKSPACE}';
+            FROM apex_workspaces
+            WHERE workspace = '${DEV_WORKSPACE}';
+
+            DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} created with ID: ' || v_workspace_id);
     END;
 
     APEX_UTIL.SET_WORKSPACE('${DEV_WORKSPACE}');
@@ -453,7 +471,7 @@ BEGIN
     APEX_UTIL.CREATE_USER(
         p_user_name => '${DEV_USERNAME}',
         p_email_address => '${DEV_EMAIL}',
-        p_web_password => '${DEV_PASSWORD}',
+        p_web_password => '${DEV_PASSWORD_SQL}',
         p_developer_privs => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
         p_change_password_on_first_use => 'N'
     );
@@ -485,10 +503,10 @@ DECLARE
 BEGIN
     SELECT COUNT(*) INTO l_user_exists FROM dba_users WHERE username = 'APEX_LISTENER';
     IF l_user_exists = 0 THEN
-        EXECUTE IMMEDIATE 'CREATE USER APEX_LISTENER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
+        EXECUTE IMMEDIATE 'CREATE USER APEX_LISTENER IDENTIFIED BY "${APEX_PASSWORD_SQL}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
         DBMS_OUTPUT.PUT_LINE('APEX_LISTENER created');
     ELSE
-        EXECUTE IMMEDIATE 'ALTER USER APEX_LISTENER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK';
+        EXECUTE IMMEDIATE 'ALTER USER APEX_LISTENER IDENTIFIED BY "${APEX_PASSWORD_SQL}" ACCOUNT UNLOCK';
         DBMS_OUTPUT.PUT_LINE('APEX_LISTENER updated');
     END IF;
 END;
@@ -500,10 +518,10 @@ DECLARE
 BEGIN
     SELECT COUNT(*) INTO l_user_exists FROM dba_users WHERE username = 'APEX_REST_PUBLIC_USER';
     IF l_user_exists = 0 THEN
-        EXECUTE IMMEDIATE 'CREATE USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
+        EXECUTE IMMEDIATE 'CREATE USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD_SQL}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
         DBMS_OUTPUT.PUT_LINE('APEX_REST_PUBLIC_USER created');
     ELSE
-        EXECUTE IMMEDIATE 'ALTER USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK';
+        EXECUTE IMMEDIATE 'ALTER USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD_SQL}" ACCOUNT UNLOCK';
         DBMS_OUTPUT.PUT_LINE('APEX_REST_PUBLIC_USER updated');
     END IF;
 END;
@@ -539,23 +557,29 @@ if [ -f "$CUSTOM_SCHEMA_SCRIPT" ]; then
     log_info "Step 7: Running custom schema installation..."
 
     # Copy script to temp location to avoid SELinux mount restrictions
+    # Use cat instead of cp to handle SELinux restricted mounts
     TEMP_SCRIPT="/tmp/install-custom-schema.sh"
-    cp "$CUSTOM_SCHEMA_SCRIPT" "$TEMP_SCRIPT"
-    chmod +x "$TEMP_SCRIPT"
+    if cat "$CUSTOM_SCHEMA_SCRIPT" > "$TEMP_SCRIPT" 2>/dev/null; then
+        chmod +x "$TEMP_SCRIPT"
 
-    # Export environment variables for the script
-    export SQL_TOOL
-    export LOADJAVA_CMD
-    export ORACLE_HOME="${ORACLE_HOME:-/opt/oracle/product/23ai/dbhomeFree}"
-    export SQL_DIR
+        # Export environment variables for the script
+        export SQL_TOOL
+        export LOADJAVA_CMD
+        export ORACLE_HOME="${ORACLE_HOME:-/opt/oracle/product/23ai/dbhomeFree}"
+        export SQL_DIR
 
-    if bash "$TEMP_SCRIPT"; then
-        log_success "Custom schema installation completed"
+        if bash "$TEMP_SCRIPT"; then
+            log_success "Custom schema installation completed"
+        else
+            log_warn "Custom schema installation had issues"
+        fi
+
+        rm -f "$TEMP_SCRIPT"
     else
-        log_warn "Custom schema installation had issues"
+        log_warn "Could not read custom schema script (SELinux restriction?)"
+        log_info "You can run it manually after installation:"
+        log_info "  podman exec apex-oracle-database bash /opt/oracle/sql/install-custom-schema.sh"
     fi
-
-    rm -f "$TEMP_SCRIPT"
 else
     log_info "Step 7: No custom schema script found at ${CUSTOM_SCHEMA_SCRIPT}, skipping..."
 fi

@@ -83,15 +83,23 @@ else
 fi
 
 # ============================================
-# 4. Install APEX & ORDS
+# 4. Install APEX
 # ============================================
 echo ""
-log_step "[4/4] Oracle APEX & ORDS"
+log_step "[4/5] Oracle APEX"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-bash "$SCRIPT_DIR/download-apex.sh"
+bash "$SCRIPT_DIR/download-apex-standalone.sh"
 if [ $? -ne 0 ]; then
-    FAILED_COMPONENTS+=("APEX & ORDS")
+    FAILED_COMPONENTS+=("APEX")
 fi
+
+# ============================================
+# 5. Install ORDS
+# ============================================
+echo ""
+log_step "[5/5] Oracle ORDS"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+bash "$SCRIPT_DIR/download-ords.sh"
 if [ $? -ne 0 ]; then
     FAILED_COMPONENTS+=("ORDS")
 fi
@@ -136,8 +144,11 @@ else
             "SQL*Plus")
                 echo "  ${CYAN}install-sqlplus${RESET}"
                 ;;
-            "APEX & ORDS")
-                echo "  ${CYAN}install-apex${RESET}"
+            "APEX")
+                echo "  ${CYAN}download-apex-standalone${RESET}"
+                ;;
+            "ORDS")
+                echo "  ${CYAN}download-ords${RESET}"
                 ;;
         esac
     done

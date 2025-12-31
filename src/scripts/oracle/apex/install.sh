@@ -406,6 +406,7 @@ EOSQL
     log_info "Creating APEX workspace ${DEV_WORKSPACE}..."
     sql sys/${SYS_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE} as sysdba <<EOSQL
 ALTER SESSION SET CONTAINER=FREEPDB1;
+SET SERVEROUTPUT ON SIZE UNLIMITED
 
 DECLARE
     v_workspace_id NUMBER;
@@ -419,18 +420,17 @@ BEGIN
         DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} already exists (ID: ' || v_workspace_id || ')');
     EXCEPTION
         WHEN NO_DATA_FOUND THEN
-            -- Create workspace
             APEX_INSTANCE_ADMIN.ADD_WORKSPACE(
-                p_workspace_id   => NULL,
-                p_workspace      => '${DEV_WORKSPACE}',
-                p_primary_schema => '${DEV_WORKSPACE}',
+                p_workspace         => '${DEV_WORKSPACE}',
+                p_primary_schema    => '${DEV_WORKSPACE}',
                 p_additional_schemas => NULL
             );
-            DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} created');
 
             SELECT workspace_id INTO v_workspace_id
             FROM apex_workspaces
             WHERE workspace = '${DEV_WORKSPACE}';
+
+            DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} created with ID: ' || v_workspace_id);
     END;
 
     -- Set workspace context
@@ -1186,7 +1186,11 @@ esac
 ################################################################################
 log_info "Step 14: Starting ORDS/Tomcat with HTTPS..."
 
-if [ "$SSL_READY" = true ]; then
+# Check if startup.sh wants to start ORDS/Tomcat itself (foreground mode)
+if [ "${BAW_SKIP_ORDS_START}" = "true" ]; then
+    log_info "Skipping ORDS/Tomcat start (will be started in foreground by startup.sh)"
+    USE_HTTPS=true  # Assume HTTPS will be used
+elif [ "$SSL_READY" = true ]; then
     # Handle HTTPS based on deployment mode
     case "${ORDS_DEPLOYMENT_MODE}" in
         tomcat)

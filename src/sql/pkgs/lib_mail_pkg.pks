@@ -43,7 +43,7 @@ as
    */
   procedure add_attachment(
     p_mail_id in number
-    , p_attachment in blob nocopy
+    , p_attachment in blob
     , p_filename in varchar2
     , p_mime_type in varchar2 default 'application/octet-stream'
     , p_content_id in varchar2 default null

@@ -18,6 +18,9 @@ as
   gc_max_secret_length constant number := 64;
   gc_min_token_length constant number := 6;
   gc_max_token_length constant number := 64;
+  -- Encryption key for storing TOTP secrets in database
+  -- In production, this should be stored securely (e.g., Oracle Wallet, environment variable)
+  gc_mfa_encryption_key constant varchar2(64) := 'MFA_SECRET_KEY_CHANGE_IN_PRODUCTION_32CH';
 
   -- Private helper function: convert number to binary
   function to_binary(p_num in number) return varchar2
@@ -245,7 +248,7 @@ as
     l_encrypted_secret varchar2(4000);
   begin
     -- Encrypt the secret before storing
-    l_encrypted_secret := lib_crypto_pkg.encrypt(p_secret);
+    l_encrypted_secret := lib_crypto_pkg.encrypt(p_secret, gc_mfa_encryption_key);
 
     insert into lib_authenticator (user_id, secret)
     values (p_user_id, l_encrypted_secret)
