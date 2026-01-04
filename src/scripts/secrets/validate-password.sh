@@ -64,6 +64,19 @@ validate_oracle_password() {
         fi
     done
 
+    # Warn about XML special characters (will be auto-escaped but good to know)
+    local xml_chars_found=""
+    [[ "$password" == *"&"* ]] && xml_chars_found="${xml_chars_found}&"
+    [[ "$password" == *"<"* ]] && xml_chars_found="${xml_chars_found}<"
+    [[ "$password" == *">"* ]] && xml_chars_found="${xml_chars_found}>"
+    [[ "$password" == *'"'* ]] && xml_chars_found="${xml_chars_found}\""
+    [[ "$password" == *"'"* ]] && xml_chars_found="${xml_chars_found}'"
+
+    if [ -n "$xml_chars_found" ]; then
+        echo -e "${YELLOW}[NOTE]${NC} $field_name contains XML special characters: $xml_chars_found"
+        echo -e "       These will be automatically escaped in ORDS configuration."
+    fi
+
     # Return errors if any
     if [ ${#errors[@]} -gt 0 ]; then
         echo -e "${RED}[ERROR]${NC} $field_name validation failed:"

@@ -29,7 +29,7 @@ log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 ################################################################################
 # Configuration
 ################################################################################
-BWS_VERSION="${BWS_VERSION:-latest}"
+BWS_VERSION="${BWS_VERSION:-1.0.0}"
 INSTALL_DIR="${BWS_INSTALL_DIR:-/usr/local/bin}"
 
 ################################################################################
@@ -88,12 +88,8 @@ install_bws() {
     log_info "Detected architecture: $arch"
 
     # Determine download URL
-    local download_url=""
-    if [ "$BWS_VERSION" == "latest" ]; then
-        download_url="https://github.com/bitwarden/sdk/releases/latest/download/bws-${arch}.zip"
-    else
-        download_url="https://github.com/bitwarden/sdk/releases/download/bws-v${BWS_VERSION}/bws-${arch}.zip"
-    fi
+    # New URL format: bws-{arch}-{version}.zip from bitwarden/sdk-sm repo
+    local download_url="https://github.com/bitwarden/sdk-sm/releases/download/bws-v${BWS_VERSION}/bws-${arch}-${BWS_VERSION}.zip"
 
     log_info "Downloading bws CLI..."
     log_info "URL: $download_url"
