@@ -81,6 +81,96 @@ filter_errors_from_log() {
 
 log_entry "INFO" "Installation started"
 
+################################################################################
+# ENVIRONMENT FILE INITIALIZATION
+################################################################################
+# Function to ensure a variable exists in .env file
+# Usage: ensure_env_var "VAR_NAME" "default_value"
+ensure_env_var() {
+    local var_name="$1"
+    local default_value="${2:-}"
+
+    if [ ! -f ".env" ]; then
+        touch ".env"
+    fi
+
+    if ! grep -q "^${var_name}=" .env 2>/dev/null; then
+        echo "${var_name}=${default_value}" >> .env
+        log_entry "INFO" "Added ${var_name} to .env"
+    fi
+}
+
+# Function to set a variable in .env file (creates if not exists, updates if exists)
+# Usage: set_env_var "VAR_NAME" "value"
+set_env_var() {
+    local var_name="$1"
+    local value="$2"
+
+    if [ ! -f ".env" ]; then
+        touch ".env"
+    fi
+
+    # Escape special characters in value for sed
+    local escaped_value=$(printf '%s\n' "$value" | sed -e 's/[\/&]/\\&/g')
+
+    if grep -q "^${var_name}=" .env 2>/dev/null; then
+        # Variable exists, update it
+        sed -i "s/^${var_name}=.*/${var_name}=${escaped_value}/" .env
+    else
+        # Variable doesn't exist, add it
+        echo "${var_name}=${value}" >> .env
+    fi
+    log_entry "INFO" "Set ${var_name} in .env"
+}
+
+# Initialize .env file with required variables if they don't exist
+initialize_env_file() {
+    log_entry "INFO" "Initializing .env file..."
+
+    # If .env doesn't exist, create it from .env.example
+    if [ ! -f ".env" ]; then
+        if [ -f ".env.example" ]; then
+            log_entry "INFO" "Creating .env from .env.example"
+            cp .env.example .env
+            echo -e "${GREEN}✓${NC} Created .env from .env.example"
+        else
+            log_entry "ERROR" "Neither .env nor .env.example found!"
+            echo -e "${RED}Error: .env file not found!${NC}"
+            echo ""
+            echo "Please create a .env file first. You can:"
+            echo "  1. Copy .env.example to .env:  cp .env.example .env"
+            echo "  2. Download it from the repository"
+            echo ""
+            exit 1
+        fi
+    fi
+
+    # Ensure critical variables exist (with empty defaults - will be set later)
+    ensure_env_var "ENV_TIME_ZONE" "Europe/Budapest"
+    ensure_env_var "ENV_DB_SID" "FREE"
+    ensure_env_var "ENV_DB_SERVICE" "FREEPDB1"
+    ensure_env_var "ENV_DB_PASSWORD" ""
+    ensure_env_var "ENV_DB_DEFAULT_PASSWORD" ""
+    ensure_env_var "ENV_APEX_ADMIN_PASSWORD" ""
+    ensure_env_var "ENV_APEX_ADMIN_EMAIL" "admin@localhost"
+    ensure_env_var "ENV_APEX_EMAIL" "admin@localhost"
+    ensure_env_var "ENV_APEX_PUBLIC_USER_PASSWORD" ""
+    ensure_env_var "ENV_APEX_LISTENER_PASSWORD" ""
+    ensure_env_var "ENV_APEX_REST_PUBLIC_USER_PASSWORD" ""
+    ensure_env_var "ENV_APEX_DEFAULT_WORKSPACE" "DEV_WORKSPACE"
+    ensure_env_var "ENV_ORDS_DEPLOYMENT_MODE" "standalone"
+    ensure_env_var "ENV_SECRETS_PROVIDER" "env"
+    ensure_env_var "ENV_TOMCAT_VERSION" "9.0.113"
+    ensure_env_var "ENV_INSTALL_APEX" "true"
+    ensure_env_var "ENV_DOCKERFILE" "Dockerfile.oraclelinux9"
+    ensure_env_var "ENV_BASE_IMAGE" "oraclelinux9"
+
+    log_entry "INFO" ".env file initialized"
+}
+
+# Initialize .env file before proceeding
+initialize_env_file
+
 clear
 echo ""
 echo -e "${BOLD}╔══════════════════════════════════════════════════════════════════╗${NC}"
@@ -431,23 +521,12 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
         log_entry "INFO" "Developer workspace configured: ${DEV_WORKSPACE} / ${DEV_USERNAME}"
         echo -e "${GREEN}✓${NC} Developer workspace configured"
 
-        # Save developer settings to .env
-        sed -i "s/^ENV_APEX_DEFAULT_WORKSPACE=.*/ENV_APEX_DEFAULT_WORKSPACE=$DEV_WORKSPACE/" .env
-
-        # Add developer settings if not exist
-        if ! grep -q "ENV_DEV_USERNAME" .env; then
-            echo "" >> .env
-            echo "# Developer Workspace Settings" >> .env
-            echo "ENV_DEV_WORKSPACE=$DEV_WORKSPACE" >> .env
-            echo "ENV_DEV_USERNAME=$DEV_USERNAME" >> .env
-            echo "ENV_DEV_EMAIL=$DEV_EMAIL" >> .env
-            echo "ENV_DEV_PASSWORD=$DEV_PASSWORD" >> .env
-        else
-            sed -i "s/^ENV_DEV_WORKSPACE=.*/ENV_DEV_WORKSPACE=$DEV_WORKSPACE/" .env
-            sed -i "s/^ENV_DEV_USERNAME=.*/ENV_DEV_USERNAME=$DEV_USERNAME/" .env
-            sed -i "s/^ENV_DEV_EMAIL=.*/ENV_DEV_EMAIL=$DEV_EMAIL/" .env
-            sed -i "s/^ENV_DEV_PASSWORD=.*/ENV_DEV_PASSWORD=$DEV_PASSWORD/" .env
-        fi
+        # Save developer settings to .env using set_env_var
+        set_env_var "ENV_APEX_DEFAULT_WORKSPACE" "$DEV_WORKSPACE"
+        set_env_var "ENV_DEV_WORKSPACE" "$DEV_WORKSPACE"
+        set_env_var "ENV_DEV_USERNAME" "$DEV_USERNAME"
+        set_env_var "ENV_DEV_EMAIL" "$DEV_EMAIL"
+        set_env_var "ENV_DEV_PASSWORD" "$DEV_PASSWORD"
     fi
 
     # Custom Schema Configuration (for BAW PL/SQL packages)
@@ -520,69 +599,32 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
         echo -e "${GREEN}✓${NC} Container/PDB name: $BAW_CONTAINER_NAME"
         echo -e "${GREEN}✓${NC} Custom schema configuration complete"
 
-        # Save custom schema settings to .env
-        if ! grep -q "ENV_INSTALL_CUSTOM_SCHEMA=" .env; then
-            echo "" >> .env
-            echo "# Custom Schema Settings (BAW)" >> .env
-        fi
-
-        # Update or add custom schema settings
-        if grep -q "^ENV_INSTALL_CUSTOM_SCHEMA=" .env 2>/dev/null; then
-            sed -i "s/^ENV_INSTALL_CUSTOM_SCHEMA=.*/ENV_INSTALL_CUSTOM_SCHEMA=true/" .env
-        else
-            echo "ENV_INSTALL_CUSTOM_SCHEMA=true" >> .env
-        fi
-
-        if grep -q "^ENV_BAW_WORKSPACE_SCHEMA=" .env 2>/dev/null; then
-            sed -i "s/^ENV_BAW_WORKSPACE_SCHEMA=.*/ENV_BAW_WORKSPACE_SCHEMA=$BAW_WORKSPACE_SCHEMA/" .env
-        else
-            echo "ENV_BAW_WORKSPACE_SCHEMA=$BAW_WORKSPACE_SCHEMA" >> .env
-        fi
-
-        if grep -q "^ENV_BAW_WORKSPACE_PASSWORD=" .env 2>/dev/null; then
-            sed -i "s/^ENV_BAW_WORKSPACE_PASSWORD=.*/ENV_BAW_WORKSPACE_PASSWORD=$BAW_WORKSPACE_PASSWORD/" .env
-        else
-            echo "ENV_BAW_WORKSPACE_PASSWORD=$BAW_WORKSPACE_PASSWORD" >> .env
-        fi
-
-        if grep -q "^ENV_BAW_LIB_PASSWORD=" .env 2>/dev/null; then
-            sed -i "s/^ENV_BAW_LIB_PASSWORD=.*/ENV_BAW_LIB_PASSWORD=$BAW_LIB_PASSWORD/" .env
-        else
-            echo "ENV_BAW_LIB_PASSWORD=$BAW_LIB_PASSWORD" >> .env
-        fi
-
-        if grep -q "^ENV_BAW_LIB_LOG_PASSWORD=" .env 2>/dev/null; then
-            sed -i "s/^ENV_BAW_LIB_LOG_PASSWORD=.*/ENV_BAW_LIB_LOG_PASSWORD=$BAW_LIB_LOG_PASSWORD/" .env
-        else
-            echo "ENV_BAW_LIB_LOG_PASSWORD=$BAW_LIB_LOG_PASSWORD" >> .env
-        fi
-
-        if grep -q "^ENV_BAW_CONTAINER_NAME=" .env 2>/dev/null; then
-            sed -i "s/^ENV_BAW_CONTAINER_NAME=.*/ENV_BAW_CONTAINER_NAME=$BAW_CONTAINER_NAME/" .env
-        else
-            echo "ENV_BAW_CONTAINER_NAME=$BAW_CONTAINER_NAME" >> .env
-        fi
+        # Save custom schema settings to .env using set_env_var
+        set_env_var "ENV_INSTALL_CUSTOM_SCHEMA" "true"
+        set_env_var "ENV_BAW_WORKSPACE_SCHEMA" "$BAW_WORKSPACE_SCHEMA"
+        set_env_var "ENV_BAW_WORKSPACE_PASSWORD" "$BAW_WORKSPACE_PASSWORD"
+        set_env_var "ENV_BAW_LIB_PASSWORD" "$BAW_LIB_PASSWORD"
+        set_env_var "ENV_BAW_LIB_LOG_PASSWORD" "$BAW_LIB_LOG_PASSWORD"
+        set_env_var "ENV_BAW_CONTAINER_NAME" "$BAW_CONTAINER_NAME"
     else
         # Disable custom schema installation
         log_entry "INFO" "Custom schema installation: skipped"
-        if grep -q "^ENV_INSTALL_CUSTOM_SCHEMA=" .env 2>/dev/null; then
-            sed -i "s/^ENV_INSTALL_CUSTOM_SCHEMA=.*/ENV_INSTALL_CUSTOM_SCHEMA=false/" .env
-        fi
+        set_env_var "ENV_INSTALL_CUSTOM_SCHEMA" "false"
         echo -e "${CYAN}  Custom schema installation skipped${NC}"
     fi
 
     log_entry "INFO" "Updating .env file with collected configuration"
-    # Update .env with passwords
-    sed -i "s/^ENV_DB_PASSWORD=.*/ENV_DB_PASSWORD=$DB_PASSWORD/" .env
-    sed -i "s/^ENV_DB_DEFAULT_PASSWORD=.*/ENV_DB_DEFAULT_PASSWORD=$DB_PASSWORD/" .env
-    sed -i "s/^ENV_APEX_ADMIN_PASSWORD=.*/ENV_APEX_ADMIN_PASSWORD=$APEX_PASSWORD/" .env
-    sed -i "s/^ENV_APEX_ADMIN_EMAIL=.*/ENV_APEX_ADMIN_EMAIL=$APEX_ADMIN_EMAIL/" .env
-    sed -i "s/^ENV_APEX_EMAIL=.*/ENV_APEX_EMAIL=$APEX_ADMIN_EMAIL/" .env
+    # Update .env with passwords using set_env_var function
+    set_env_var "ENV_DB_PASSWORD" "$DB_PASSWORD"
+    set_env_var "ENV_DB_DEFAULT_PASSWORD" "$DB_PASSWORD"
+    set_env_var "ENV_APEX_ADMIN_PASSWORD" "$APEX_PASSWORD"
+    set_env_var "ENV_APEX_ADMIN_EMAIL" "$APEX_ADMIN_EMAIL"
+    set_env_var "ENV_APEX_EMAIL" "$APEX_ADMIN_EMAIL"
 
     # Update APEX REST user passwords
-    sed -i "s/^ENV_APEX_PUBLIC_USER_PASSWORD=.*/ENV_APEX_PUBLIC_USER_PASSWORD=$APEX_PUBLIC_USER_PASSWORD/" .env
-    sed -i "s/^ENV_APEX_LISTENER_PASSWORD=.*/ENV_APEX_LISTENER_PASSWORD=$APEX_LISTENER_PASSWORD/" .env
-    sed -i "s/^ENV_APEX_REST_PUBLIC_USER_PASSWORD=.*/ENV_APEX_REST_PUBLIC_USER_PASSWORD=$APEX_REST_PUBLIC_USER_PASSWORD/" .env
+    set_env_var "ENV_APEX_PUBLIC_USER_PASSWORD" "$APEX_PUBLIC_USER_PASSWORD"
+    set_env_var "ENV_APEX_LISTENER_PASSWORD" "$APEX_LISTENER_PASSWORD"
+    set_env_var "ENV_APEX_REST_PUBLIC_USER_PASSWORD" "$APEX_REST_PUBLIC_USER_PASSWORD"
 
 elif [ "$SECRET_PROVIDER" == "bitwarden" ] || [ "$SECRET_PROVIDER" == "bitwarden-selfhosted" ]; then
     log_entry "INFO" "Bitwarden Secrets Manager mode"
@@ -624,9 +666,9 @@ elif [ "$SECRET_PROVIDER" == "bitwarden" ] || [ "$SECRET_PROVIDER" == "bitwarden
         exit 1
     fi
 
-    sed -i "s/^ENV_DB_PASSWORD=.*/ENV_DB_PASSWORD=$DB_PASSWORD/" .env
-    sed -i "s/^ENV_DB_DEFAULT_PASSWORD=.*/ENV_DB_DEFAULT_PASSWORD=$DB_PASSWORD/" .env
-    sed -i "s/^ENV_APEX_ADMIN_PASSWORD=.*/ENV_APEX_ADMIN_PASSWORD=$APEX_PASSWORD/" .env
+    set_env_var "ENV_DB_PASSWORD" "$DB_PASSWORD"
+    set_env_var "ENV_DB_DEFAULT_PASSWORD" "$DB_PASSWORD"
+    set_env_var "ENV_APEX_ADMIN_PASSWORD" "$APEX_PASSWORD"
 
     log_entry "INFO" "Secrets fetched from Bitwarden successfully"
     echo -e "${GREEN}✓${NC} Secrets fetched and configured"
@@ -675,9 +717,9 @@ elif [ "$SECRET_PROVIDER" == "infisical" ] || [ "$SECRET_PROVIDER" == "infisical
         exit 1
     fi
 
-    sed -i "s/^ENV_DB_PASSWORD=.*/ENV_DB_PASSWORD=$DB_PASSWORD/" .env
-    sed -i "s/^ENV_DB_DEFAULT_PASSWORD=.*/ENV_DB_DEFAULT_PASSWORD=$DB_PASSWORD/" .env
-    sed -i "s/^ENV_APEX_ADMIN_PASSWORD=.*/ENV_APEX_ADMIN_PASSWORD=$APEX_PASSWORD/" .env
+    set_env_var "ENV_DB_PASSWORD" "$DB_PASSWORD"
+    set_env_var "ENV_DB_DEFAULT_PASSWORD" "$DB_PASSWORD"
+    set_env_var "ENV_APEX_ADMIN_PASSWORD" "$APEX_PASSWORD"
 
     log_entry "INFO" "Secrets fetched from Infisical successfully"
     echo -e "${GREEN}✓${NC} Secrets fetched and configured"
@@ -697,43 +739,21 @@ else
 fi
 
 # Update ORDS mode and Tomcat version in .env
-sed -i "s/^ENV_ORDS_DEPLOYMENT_MODE=.*/ENV_ORDS_DEPLOYMENT_MODE=$ORDS_MODE/" .env
-sed -i "s/^ENV_SECRETS_PROVIDER=.*/ENV_SECRETS_PROVIDER=$SECRET_PROVIDER/" .env
-sed -i "s/^ENV_TOMCAT_VERSION=.*/ENV_TOMCAT_VERSION=$TOMCAT_VERSION/" .env
+set_env_var "ENV_ORDS_DEPLOYMENT_MODE" "$ORDS_MODE"
+set_env_var "ENV_SECRETS_PROVIDER" "$SECRET_PROVIDER"
+set_env_var "ENV_TOMCAT_VERSION" "$TOMCAT_VERSION"
 
 # Save base image selection to .env
-if grep -q "^ENV_BASE_IMAGE=" .env 2>/dev/null; then
-    sed -i "s/^ENV_BASE_IMAGE=.*/ENV_BASE_IMAGE=$BASE_IMAGE/" .env
-else
-    echo "" >> .env
-    echo "# Base Image Selection" >> .env
-    echo "ENV_BASE_IMAGE=$BASE_IMAGE" >> .env
-fi
-
-if grep -q "^ENV_DOCKERFILE=" .env 2>/dev/null; then
-    sed -i "s/^ENV_DOCKERFILE=.*/ENV_DOCKERFILE=$DOCKERFILE/" .env
-else
-    echo "ENV_DOCKERFILE=$DOCKERFILE" >> .env
-fi
+set_env_var "ENV_BASE_IMAGE" "$BASE_IMAGE"
+set_env_var "ENV_DOCKERFILE" "$DOCKERFILE"
 
 # Save database version selection to .env
-if grep -q "^ENV_DB_VERSION=" .env 2>/dev/null; then
-    sed -i "s/^ENV_DB_VERSION=.*/ENV_DB_VERSION=$DB_VERSION/" .env
-else
-    echo "" >> .env
-    echo "# Database Version Selection" >> .env
-    echo "ENV_DB_VERSION=$DB_VERSION" >> .env
-fi
-
-if grep -q "^ENV_DB_IMAGE=" .env 2>/dev/null; then
-    sed -i "s|^ENV_DB_IMAGE=.*|ENV_DB_IMAGE=$DB_IMAGE|" .env
-else
-    echo "ENV_DB_IMAGE=$DB_IMAGE" >> .env
-fi
+set_env_var "ENV_DB_VERSION" "$DB_VERSION"
+set_env_var "ENV_DB_IMAGE" "$DB_IMAGE"
 
 # Update SID and PDB based on database version
-sed -i "s/^ENV_DB_SID=.*/ENV_DB_SID=$DB_SID/" .env
-sed -i "s/^ENV_DB_SERVICE=.*/ENV_DB_SERVICE=$DB_PDB/" .env
+set_env_var "ENV_DB_SID" "$DB_SID"
+set_env_var "ENV_DB_SERVICE" "$DB_PDB"
 
 ################################################################################
 # Step 6: Clean and Build Containers
