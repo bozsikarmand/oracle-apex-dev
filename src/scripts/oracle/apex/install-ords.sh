@@ -39,21 +39,6 @@ log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_step() { echo -e "${CYAN}[STEP]${NC} $1"; }
 
 ################################################################################
-# XML Escape function for passwords with special characters
-# This prevents XML parsing errors in ORDS configuration files
-################################################################################
-xml_escape() {
-    local input="$1"
-    # Order matters! & must be escaped first
-    input="${input//&/&amp;}"
-    input="${input//</&lt;}"
-    input="${input//>/&gt;}"
-    input="${input//\"/&quot;}"
-    input="${input//\'/&apos;}"
-    echo "$input"
-}
-
-################################################################################
 # Configuration from environment variables
 ################################################################################
 DB_HOST="${BAW_DB_HOST:-oracle-db}"
@@ -61,10 +46,6 @@ DB_PORT="${BAW_DB_PORT:-1521}"
 DB_SERVICE="${BAW_DB_SERVICE:-FREEPDB1}"
 SYS_PASSWORD="${BAW_DB_PASSWORD}"
 APEX_PASSWORD="${BAW_APEX_ADMIN_PASSWORD:-${BAW_DB_PASSWORD}}"
-
-# Escape passwords for XML/ORDS configuration
-SYS_PASSWORD_ESCAPED=$(xml_escape "$SYS_PASSWORD")
-APEX_PASSWORD_ESCAPED=$(xml_escape "$APEX_PASSWORD")
 ORDS_DEPLOYMENT_MODE="${BAW_ORDS_DEPLOYMENT_MODE:-standalone}"
 
 # Validate critical settings
@@ -212,34 +193,6 @@ EOINPUT
     fi
 
     log_success "ORDS installed successfully"
-
-    # Fix XML special characters in pool.xml password
-    # ORDS doesn't escape special chars when writing the config
-    POOL_XML="${ORDS_CONFIG}/databases/default/pool.xml"
-    if [ -f "$POOL_XML" ]; then
-        log_info "Fixing XML special characters in pool.xml..."
-        # Create a backup
-        cp "$POOL_XML" "${POOL_XML}.bak"
-
-        # Read the password from the file and escape it
-        CURRENT_PASSWORD=$(grep 'key="db.password"' "$POOL_XML" | sed 's/.*>\(.*\)<.*/\1/')
-        if [ -n "$CURRENT_PASSWORD" ]; then
-            # Escape XML special characters (order matters - & first!)
-            ESCAPED_PASSWORD=$(echo "$CURRENT_PASSWORD" | \
-                sed 's/&/\&amp;/g' | \
-                sed 's/</\&lt;/g' | \
-                sed 's/>/\&gt;/g' | \
-                sed 's/"/\&quot;/g' | \
-                sed "s/'/\&apos;/g")
-
-            # Only update if escaping changed something
-            if [ "$CURRENT_PASSWORD" != "$ESCAPED_PASSWORD" ]; then
-                log_info "Escaping special characters in password..."
-                sed -i "s|<entry key=\"db.password\">.*</entry>|<entry key=\"db.password\">${ESCAPED_PASSWORD}</entry>|" "$POOL_XML"
-                log_success "pool.xml password escaped successfully"
-            fi
-        fi
-    fi
 fi
 
 ################################################################################
