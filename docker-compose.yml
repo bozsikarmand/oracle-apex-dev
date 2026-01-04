@@ -34,7 +34,7 @@ services:
       - BAW_CONTAINER_NAME=${ENV_BAW_CONTAINER_NAME:-FREEPDB1}
     volumes:
       - apex_oracle_vol:/opt/oracle/oradata:Z
-      - ./src/sql:/opt/oracle/sql:Z
+      - ./src/sql:/opt/oracle/sql:z
     healthcheck:
       test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
       interval: 30s

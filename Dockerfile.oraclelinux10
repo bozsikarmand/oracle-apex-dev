@@ -67,9 +67,10 @@ RUN mkdir -p /opt/oracle
 ENV TERM=xterm
 RUN /usr/baw/scripts/build/builder-startup.sh
 
-# Download APEX and ORDS using download-apex.sh script (conditional)
+# Download APEX and ORDS (conditional)
 RUN if [ "$INSTALL_APEX" = "true" ]; then \
-      /usr/baw/scripts/oracle/admin/download-apex.sh; \
+      /usr/baw/scripts/oracle/admin/download-apex-standalone.sh && \
+      /usr/baw/scripts/oracle/admin/download-ords.sh; \
     else \
       echo "Skipping APEX/ORDS download (INSTALL_APEX=$INSTALL_APEX)"; \
     fi
@@ -163,7 +164,7 @@ RUN ln -s /usr/baw/scripts/cli/sqlcl-connect.sh /usr/local/bin/sqlcl
 RUN ln -s /usr/baw/scripts/cli/sqlcl-connect.sh /usr/local/bin/oracle
 
 # -------------------------------------------- [Oracle APEX Tools]
-RUN ln -s /usr/baw/scripts/oracle/admin/download-apex.sh /usr/local/bin/download-apex
+RUN ln -s /usr/baw/scripts/oracle/admin/download-apex-standalone.sh /usr/local/bin/download-apex
 RUN ln -s /usr/baw/scripts/oracle/apex/install.sh /usr/local/bin/install-apex
 RUN ln -s /usr/baw/scripts/oracle/apex/uninstall.sh /usr/local/bin/uninstall-apex
 RUN ln -s /usr/baw/scripts/oracle/apex/start.sh /usr/local/bin/start-apex
