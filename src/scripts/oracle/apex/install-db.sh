@@ -405,9 +405,13 @@ BEGIN
         EXECUTE IMMEDIATE 'GRANT UNLIMITED TABLESPACE TO ${DEV_WORKSPACE}';
         EXECUTE IMMEDIATE 'GRANT CREATE JAVA SOURCE TO ${DEV_WORKSPACE}';
         EXECUTE IMMEDIATE 'GRANT CREATE JAVA CLASS TO ${DEV_WORKSPACE}';
+        -- Grant DBMS_CRYPTO for encryption/hashing functions (lib_crypto_pkg, lib_mfa_pkg, etc.)
+        EXECUTE IMMEDIATE 'GRANT EXECUTE ON SYS.DBMS_CRYPTO TO ${DEV_WORKSPACE}';
         DBMS_OUTPUT.PUT_LINE('Schema ${DEV_WORKSPACE} created');
     ELSE
         DBMS_OUTPUT.PUT_LINE('Schema ${DEV_WORKSPACE} already exists');
+        -- Ensure DBMS_CRYPTO grant exists even if user already exists
+        EXECUTE IMMEDIATE 'GRANT EXECUTE ON SYS.DBMS_CRYPTO TO ${DEV_WORKSPACE}';
     END IF;
     COMMIT;
 END;
@@ -416,52 +420,78 @@ END;
 EXIT
 EOSQL
 
-    # Create APEX workspace
+    # Create APEX workspace and user
+    # Based on: https://oracle-base.com/articles/misc/apex-tips-create-and-remove-apex-workspaces-using-the-command-line
+    # NOTE: Always recreate workspace to ensure clean state (fixes auth issues)
     $SQL_TOOL / as sysdba <<EOSQL
 ALTER SESSION SET CONTAINER=FREEPDB1;
+SET SERVEROUTPUT ON SIZE UNLIMITED
 
 DECLARE
     v_workspace_id NUMBER;
+    v_workspace_exists NUMBER;
 BEGIN
-    BEGIN
-        SELECT workspace_id INTO v_workspace_id
-        FROM apex_workspaces
-        WHERE workspace = '${DEV_WORKSPACE}';
-        DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} already exists');
-    EXCEPTION
-        WHEN NO_DATA_FOUND THEN
-            APEX_INSTANCE_ADMIN.ADD_WORKSPACE(
-                p_workspace_id   => NULL,
-                p_workspace      => '${DEV_WORKSPACE}',
-                p_primary_schema => '${DEV_WORKSPACE}',
-                p_additional_schemas => NULL
-            );
-            DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} created');
-            SELECT workspace_id INTO v_workspace_id
-            FROM apex_workspaces WHERE workspace = '${DEV_WORKSPACE}';
-    END;
+    -- Check if workspace already exists
+    SELECT COUNT(*) INTO v_workspace_exists
+    FROM apex_workspaces
+    WHERE workspace = UPPER('${DEV_WORKSPACE}');
 
-    APEX_UTIL.SET_WORKSPACE('${DEV_WORKSPACE}');
+    -- If workspace exists, delete it first to ensure clean state
+    IF v_workspace_exists > 0 THEN
+        DBMS_OUTPUT.PUT_LINE('Removing existing workspace ${DEV_WORKSPACE}...');
+        APEX_INSTANCE_ADMIN.REMOVE_WORKSPACE(
+            p_workspace         => UPPER('${DEV_WORKSPACE}'),
+            p_drop_users        => 'N',
+            p_drop_tablespaces  => 'N'
+        );
+        COMMIT;
+        DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} removed');
+    END IF;
+
+    -- Create fresh workspace
+    APEX_INSTANCE_ADMIN.ADD_WORKSPACE(
+        p_workspace      => UPPER('${DEV_WORKSPACE}'),
+        p_primary_schema => UPPER('${DEV_WORKSPACE}')
+    );
+    DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} created');
+
+    -- Get the new workspace_id
+    SELECT workspace_id INTO v_workspace_id
+    FROM apex_workspaces
+    WHERE workspace = UPPER('${DEV_WORKSPACE}');
+
+    DBMS_OUTPUT.PUT_LINE('Workspace ID: ' || v_workspace_id);
+
+    -- Set workspace context BEFORE creating user
+    APEX_UTIL.SET_WORKSPACE(UPPER('${DEV_WORKSPACE}'));
     APEX_UTIL.SET_SECURITY_GROUP_ID(v_workspace_id);
 
-    BEGIN
-        APEX_UTIL.REMOVE_USER(p_user_name => '${DEV_USERNAME}');
-    EXCEPTION
-        WHEN OTHERS THEN NULL;
-    END;
-
+    -- Create developer user with explicit settings
     APEX_UTIL.CREATE_USER(
-        p_user_name => '${DEV_USERNAME}',
-        p_email_address => '${DEV_EMAIL}',
-        p_web_password => '${DEV_PASSWORD}',
-        p_developer_privs => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
-        p_change_password_on_first_use => 'N'
+        p_user_name                    => UPPER('${DEV_USERNAME}'),
+        p_email_address                => '${DEV_EMAIL}',
+        p_web_password                 => '${DEV_PASSWORD}',
+        p_developer_privs              => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
+        p_default_schema               => UPPER('${DEV_WORKSPACE}'),
+        p_change_password_on_first_use => 'N',
+        p_account_locked               => 'N'
     );
 
-    COMMIT;
     DBMS_OUTPUT.PUT_LINE('Developer user ${DEV_USERNAME} created');
+
+    COMMIT;
+    DBMS_OUTPUT.PUT_LINE('Developer workspace setup complete');
 END;
 /
+
+-- Verify workspace and user status
+COLUMN status FORMAT A80
+SELECT 'Workspace: ' || workspace || ' (ID: ' || workspace_id || ')' AS status
+FROM apex_workspaces WHERE workspace = UPPER('${DEV_WORKSPACE}');
+
+SELECT 'User: ' || user_name || ' | Locked: ' || account_locked || ' | Failed: ' || failed_access_attempts AS status
+FROM apex_workspace_apex_users
+WHERE workspace_name = UPPER('${DEV_WORKSPACE}') AND user_name = UPPER('${DEV_USERNAME}');
 
 EXIT
 EOSQL

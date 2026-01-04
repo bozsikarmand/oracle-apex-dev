@@ -207,6 +207,11 @@ ALTER USER ORDS_METADATA ACCOUNT UNLOCK;
 EXIT
 EOSQL
 
+# CRITICAL: Set plsql.gateway.mode to proxied - required for APEX login to work!
+# Without this, you get 404 errors after login
+log_info "Setting plsql.gateway.mode to proxied (required for APEX)..."
+/opt/oracle/ords/bin/ords --config ${ORDS_CONFIG} config set plsql.gateway.mode proxied
+
 # Create/update global settings with landing page redirect
 cat > ${ORDS_CONFIG}/global/settings.xml << SETTINGSEOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -308,30 +313,43 @@ if [ -f "$SSL_SETUP_SCRIPT" ]; then
     if [ $? -eq 0 ]; then
         log_success "SSL certificates created"
 
-        # Handle deployment mode
-        case "${ORDS_DEPLOYMENT_MODE}" in
-            tomcat)
-                log_info "Configuring Tomcat..."
-                TOMCAT_SETUP_SCRIPT="$SCRIPT_DIR/../admin/setup-tomcat.sh"
-                if [ -f "$TOMCAT_SETUP_SCRIPT" ]; then
+        # Check if we should skip starting ORDS/Tomcat
+        # (startup.sh will start it in foreground mode instead)
+        if [ "$BAW_SKIP_ORDS_START" = "true" ]; then
+            log_info "Skipping ORDS/Tomcat start (will be started by container startup)"
+            USE_HTTPS=true
+        else
+            # Handle deployment mode
+            case "${ORDS_DEPLOYMENT_MODE}" in
+                tomcat)
+                    log_info "Configuring Tomcat..."
+                    TOMCAT_SETUP_SCRIPT="$SCRIPT_DIR/../admin/setup-tomcat.sh"
+                    if [ -f "$TOMCAT_SETUP_SCRIPT" ]; then
+                        # Kill ALL Java/ORDS processes to free up ports 8080 and 9443
+                        log_info "Stopping any running ORDS/Java processes..."
+                        pkill -9 -f "ords.*serve" 2>/dev/null || true
+                        pkill -9 -f "java.*ords" 2>/dev/null || true
+                        pkill -9 -f "org.apache.catalina" 2>/dev/null || true
+                        sleep 5
+
+                        bash "$TOMCAT_SETUP_SCRIPT"
+                        if [ $? -eq 0 ]; then
+                            /usr/local/bin/start-tomcat
+                            USE_HTTPS=true
+                        fi
+                    fi
+                    ;;
+                standalone|*)
+                    log_info "Starting ORDS..."
                     pkill -9 -f "java.*ords" 2>/dev/null || true
-                    bash "$TOMCAT_SETUP_SCRIPT"
-                    if [ $? -eq 0 ]; then
-                        /usr/local/bin/start-tomcat
+                    sleep 3
+                    if [ -x /usr/local/bin/start-ords ]; then
+                        /usr/local/bin/start-ords
                         USE_HTTPS=true
                     fi
-                fi
-                ;;
-            standalone|*)
-                log_info "Starting ORDS..."
-                pkill -9 -f "java.*ords" 2>/dev/null || true
-                sleep 3
-                if [ -x /usr/local/bin/start-ords ]; then
-                    /usr/local/bin/start-ords
-                    USE_HTTPS=true
-                fi
-                ;;
-        esac
+                    ;;
+            esac
+        fi
     fi
 else
     log_warn "SSL setup script not found"

@@ -1,0 +1,4 @@
+# Placeholder file to keep the directory in git
+# Add custom database setup/startup scripts here:
+# - setup/*.sh or *.sql - Run on first database creation
+# - startup/*.sh or *.sql - Run on every container start

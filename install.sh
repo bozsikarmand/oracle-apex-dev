@@ -18,6 +18,69 @@ CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
+################################################################################
+# LOGGING SETUP - Capture all output from start to finish
+################################################################################
+mkdir -p "${SCRIPT_DIR}/log"
+TIMESTAMP=$(date '+%Y%m%d_%H%M%S')
+LOG_FILE="${SCRIPT_DIR}/log/install_${TIMESTAMP}.log"
+ERROR_LOG_FILE="${SCRIPT_DIR}/log/install_${TIMESTAMP}_errors.log"
+
+# Create log files
+touch "$LOG_FILE" "$ERROR_LOG_FILE"
+
+# Set up logging - redirect stdout and stderr to both terminal and log file
+# Using exec with tee for output, keeping stdin untouched for interactive prompts
+exec > >(tee -a "$LOG_FILE") 2>&1
+
+# Log function for structured logging
+log_entry() {
+    local level="$1"
+    local message="$2"
+    local timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+    echo "[${timestamp}] [${level}] ${message}" >> "$LOG_FILE"
+
+    # Also write errors/warnings to error log
+    if [[ "$level" == "ERROR" ]] || [[ "$level" == "WARN" ]] || [[ "$level" == "FATAL" ]]; then
+        echo "[${timestamp}] [${level}] ${message}" >> "$ERROR_LOG_FILE"
+    fi
+}
+
+# Log user selection
+log_selection() {
+    local step="$1"
+    local selection="$2"
+    log_entry "SELECT" "STEP ${step}: ${selection}"
+}
+
+# Function to filter errors from log file and write to error log (run at end)
+filter_errors_from_log() {
+    # General error patterns
+    grep -iE '(error|failed|fatal|exception|denied|cannot|unable|not found|no such|permission|refused|timeout|killed|oom|out of memory|segfault|panic|abort|warning|warn|could not)' "$LOG_FILE" 2>/dev/null | while read -r line; do
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] $line" >> "$ERROR_LOG_FILE"
+    done
+    # Oracle-specific error codes
+    grep -E '(ORA-[0-9]+|SP2-[0-9]+|PLS-[0-9]+|TNS-[0-9]+|IMP-[0-9]+|EXP-[0-9]+|RMAN-[0-9]+|DRG-[0-9]+|NZE-[0-9]+|PCB-[0-9]+|PCC-[0-9]+|QSM-[0-9]+|UDE-[0-9]+|UDI-[0-9]+|JZN-[0-9]+|KUP-[0-9]+|LPX-[0-9]+|AMD-[0-9]+|DIA-[0-9]+|LCD-[0-9]+|OCI-[0-9]+|CLST-[0-9]+|PRCT-[0-9]+|PROT-[0-9]+|PRVG-[0-9]+|CLSR-[0-9]+|PROCL-[0-9]+|ACFS-[0-9]+|ADVM-[0-9]+)' "$LOG_FILE" 2>/dev/null | while read -r line; do
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] [ORACLE] $line" >> "$ERROR_LOG_FILE"
+    done
+}
+
+# Write log header
+{
+    echo "================================================================================"
+    echo "Oracle APEX Development Environment - Installation Log"
+    echo "Started: $(date '+%Y-%m-%d %H:%M:%S')"
+    echo "Log file: ${LOG_FILE}"
+    echo "Error log: ${ERROR_LOG_FILE}"
+    echo "Script directory: ${SCRIPT_DIR}"
+    echo "User: $(whoami)"
+    echo "Hostname: $(hostname)"
+    echo "================================================================================"
+    echo ""
+}
+
+log_entry "INFO" "Installation started"
+
 clear
 echo ""
 echo -e "${BOLD}╔══════════════════════════════════════════════════════════════════╗${NC}"
@@ -37,6 +100,7 @@ echo -e "  ${CYAN}2)${NC} Oracle Linux 9 - modern, recommended"
 echo -e "  ${CYAN}3)${NC} Oracle Linux 10 - latest"
 echo ""
 
+log_entry "INFO" "STEP 1: Base Image Selection"
 while true; do
     read -p "Selection [1-3]: " BASE_IMAGE_CHOICE
     case $BASE_IMAGE_CHOICE in
@@ -47,6 +111,7 @@ while true; do
     esac
 done
 
+log_selection "1" "Base image: ${BASE_IMAGE}, Dockerfile: ${DOCKERFILE}"
 echo ""
 echo -e "${GREEN}✓${NC} Selected base image: $BASE_IMAGE"
 
@@ -64,6 +129,7 @@ echo -e "  ${CYAN}3)${NC} Oracle 23ai - AI features, recommended"
 echo -e "  ${CYAN}4)${NC} Oracle 26ai - latest, cutting-edge"
 echo ""
 
+log_entry "INFO" "STEP 2: Database Version Selection"
 while true; do
     read -p "Selection [1-4]: " DB_VERSION_CHOICE
     case $DB_VERSION_CHOICE in
@@ -75,6 +141,7 @@ while true; do
     esac
 done
 
+log_selection "2" "Database: Oracle ${DB_VERSION}, Image: ${DB_IMAGE}, SID: ${DB_SID}, PDB: ${DB_PDB}"
 echo ""
 echo -e "${GREEN}✓${NC} Selected database: Oracle $DB_VERSION"
 
@@ -94,6 +161,7 @@ echo -e "  ${CYAN}5)${NC} Infisical (self-hosted)"
 echo -e "  ${CYAN}6)${NC} From .env file (already configured)"
 echo ""
 
+log_entry "INFO" "STEP 3: Secret Provider Selection"
 while true; do
     read -p "Selection [1-6]: " SECRET_CHOICE
     case $SECRET_CHOICE in
@@ -107,6 +175,7 @@ while true; do
     esac
 done
 
+log_selection "3" "Secret provider: ${SECRET_PROVIDER}"
 echo ""
 echo -e "${GREEN}✓${NC} Selected provider: $SECRET_PROVIDER"
 
@@ -122,6 +191,7 @@ echo -e "  ${CYAN}1)${NC} Standalone ORDS (Jetty) - simpler, recommended"
 echo -e "  ${CYAN}2)${NC} Tomcat - if you have Tomcat experience"
 echo ""
 
+log_entry "INFO" "STEP 4: ORDS Deployment Mode Selection"
 while true; do
     read -p "Selection [1-2]: " ORDS_CHOICE
     case $ORDS_CHOICE in
@@ -131,6 +201,7 @@ while true; do
     esac
 done
 
+log_selection "4" "ORDS mode: ${ORDS_MODE}"
 echo ""
 echo -e "${GREEN}✓${NC} ORDS mode: $ORDS_MODE"
 
@@ -144,6 +215,7 @@ if [ "$ORDS_MODE" == "tomcat" ]; then
     echo ""
     # Force Tomcat 9 for ORDS compatibility (javax.servlet vs jakarta.servlet)
     TOMCAT_VERSION="9.0.113"
+    log_entry "INFO" "Tomcat version: ${TOMCAT_VERSION} (forced for ORDS compatibility)"
     echo -e "${GREEN}✓${NC} Tomcat version: $TOMCAT_VERSION (forced for ORDS compatibility)"
 else
     TOMCAT_VERSION="${ENV_TOMCAT_VERSION:-9.0.113}"
@@ -152,7 +224,9 @@ fi
 ################################################################################
 # Step 5: Collect Secrets (if manual)
 ################################################################################
+log_entry "INFO" "STEP 5: Secrets/Password Collection"
 if [ "$SECRET_PROVIDER" == "manual" ]; then
+    log_entry "INFO" "Manual password entry mode"
     echo ""
     echo -e "${BOLD}Password Entry${NC}"
     echo ""
@@ -201,6 +275,7 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
 
         break
     done
+    log_entry "INFO" "Database password set (masked)"
     echo -e "${GREEN}✓${NC} Database password set"
 
     # APEX Admin password
@@ -241,12 +316,14 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
 
         break
     done
+    log_entry "INFO" "APEX Admin password set (masked)"
     echo -e "${GREEN}✓${NC} APEX Admin password set"
 
     # APEX Admin Email
     echo ""
     read -p "APEX Admin email [admin@localhost]: " APEX_ADMIN_EMAIL
     APEX_ADMIN_EMAIL="${APEX_ADMIN_EMAIL:-admin@localhost}"
+    log_entry "INFO" "APEX Admin email: ${APEX_ADMIN_EMAIL}"
     echo -e "${GREEN}✓${NC} Admin email: $APEX_ADMIN_EMAIL"
 
     # APEX REST User Passwords (optional - advanced)
@@ -259,8 +336,10 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
     echo ""
     if [ -z "$APEX_PUBLIC_USER_PASSWORD" ]; then
         APEX_PUBLIC_USER_PASSWORD="$APEX_PASSWORD"
+        log_entry "INFO" "APEX_PUBLIC_USER password: using APEX Admin password"
         echo -e "${CYAN}  Using APEX Admin password${NC}"
     else
+        log_entry "INFO" "APEX_PUBLIC_USER password: custom (masked)"
         echo -e "${GREEN}✓${NC} APEX_PUBLIC_USER password set"
     fi
 
@@ -269,8 +348,10 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
     echo ""
     if [ -z "$APEX_LISTENER_PASSWORD" ]; then
         APEX_LISTENER_PASSWORD="$APEX_PASSWORD"
+        log_entry "INFO" "APEX_LISTENER password: using APEX Admin password"
         echo -e "${CYAN}  Using APEX Admin password${NC}"
     else
+        log_entry "INFO" "APEX_LISTENER password: custom (masked)"
         echo -e "${GREEN}✓${NC} APEX_LISTENER password set"
     fi
 
@@ -279,8 +360,10 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
     echo ""
     if [ -z "$APEX_REST_PUBLIC_USER_PASSWORD" ]; then
         APEX_REST_PUBLIC_USER_PASSWORD="$APEX_PASSWORD"
+        log_entry "INFO" "APEX_REST_PUBLIC_USER password: using APEX Admin password"
         echo -e "${CYAN}  Using APEX Admin password${NC}"
     else
+        log_entry "INFO" "APEX_REST_PUBLIC_USER password: custom (masked)"
         echo -e "${GREEN}✓${NC} APEX_REST_PUBLIC_USER password set"
     fi
 
@@ -291,17 +374,21 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
     CREATE_WORKSPACE="${CREATE_WORKSPACE:-Y}"
 
     if [[ "$CREATE_WORKSPACE" =~ ^[Yy]$ ]]; then
+        log_entry "INFO" "Developer workspace: creating"
         read -p "Workspace name [DEV_WORKSPACE]: " DEV_WORKSPACE
         DEV_WORKSPACE="${DEV_WORKSPACE:-DEV_WORKSPACE}"
+        log_entry "INFO" "Developer workspace name: ${DEV_WORKSPACE}"
 
         read -p "Developer username [DEVELOPER]: " DEV_USERNAME
         DEV_USERNAME="${DEV_USERNAME:-DEVELOPER}"
+        log_entry "INFO" "Developer username: ${DEV_USERNAME}"
 
         read -p "Developer email: " DEV_EMAIL
         while [ -z "$DEV_EMAIL" ]; do
             echo -e "${RED}Email is required${NC}"
             read -p "Developer email: " DEV_EMAIL
         done
+        log_entry "INFO" "Developer email: ${DEV_EMAIL}"
 
         echo ""
         echo "Developer password (same requirements as before):"
@@ -340,6 +427,8 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
 
             break
         done
+        log_entry "INFO" "Developer password set (masked)"
+        log_entry "INFO" "Developer workspace configured: ${DEV_WORKSPACE} / ${DEV_USERNAME}"
         echo -e "${GREEN}✓${NC} Developer workspace configured"
 
         # Save developer settings to .env
@@ -372,10 +461,12 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
     INSTALL_CUSTOM_SCHEMA="${INSTALL_CUSTOM_SCHEMA:-Y}"
 
     if [[ "$INSTALL_CUSTOM_SCHEMA" =~ ^[Yy]$ ]]; then
+        log_entry "INFO" "Custom schema installation: enabled"
         # Workspace schema name
         echo ""
         read -p "Workspace schema name [DEV_WORKSPACE]: " BAW_WORKSPACE_SCHEMA
         BAW_WORKSPACE_SCHEMA="${BAW_WORKSPACE_SCHEMA:-DEV_WORKSPACE}"
+        log_entry "INFO" "BAW workspace schema: ${BAW_WORKSPACE_SCHEMA}"
         echo -e "${GREEN}✓${NC} Workspace schema: $BAW_WORKSPACE_SCHEMA"
 
         # Workspace schema password (APEX creates this schema with this password)
@@ -386,8 +477,10 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
         echo ""
         if [ -z "$BAW_WORKSPACE_PASSWORD" ]; then
             BAW_WORKSPACE_PASSWORD="$DB_PASSWORD"
+            log_entry "INFO" "BAW workspace password: using Database password"
             echo -e "${CYAN}  Using Database password${NC}"
         else
+            log_entry "INFO" "BAW workspace password: custom (masked)"
             echo -e "${GREEN}✓${NC} Workspace password set"
         fi
 
@@ -398,8 +491,10 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
         echo ""
         if [ -z "$BAW_LIB_PASSWORD" ]; then
             BAW_LIB_PASSWORD="$DB_PASSWORD"
+            log_entry "INFO" "BAW LIB password: using Database password"
             echo -e "${CYAN}  Using Database password${NC}"
         else
+            log_entry "INFO" "BAW LIB password: custom (masked)"
             echo -e "${GREEN}✓${NC} LIB password set"
         fi
 
@@ -410,13 +505,17 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
         echo ""
         if [ -z "$BAW_LIB_LOG_PASSWORD" ]; then
             BAW_LIB_LOG_PASSWORD="$DB_PASSWORD"
+            log_entry "INFO" "BAW LIB_LOG password: using Database password"
             echo -e "${CYAN}  Using Database password${NC}"
         else
+            log_entry "INFO" "BAW LIB_LOG password: custom (masked)"
             echo -e "${GREEN}✓${NC} LIB_LOG password set"
         fi
 
         # Container name is the PDB name (already selected)
         BAW_CONTAINER_NAME="$DB_PDB"
+        log_entry "INFO" "BAW container/PDB name: ${BAW_CONTAINER_NAME}"
+        log_entry "INFO" "Custom schema configuration complete"
         echo ""
         echo -e "${GREEN}✓${NC} Container/PDB name: $BAW_CONTAINER_NAME"
         echo -e "${GREEN}✓${NC} Custom schema configuration complete"
@@ -465,12 +564,14 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
         fi
     else
         # Disable custom schema installation
+        log_entry "INFO" "Custom schema installation: skipped"
         if grep -q "^ENV_INSTALL_CUSTOM_SCHEMA=" .env 2>/dev/null; then
             sed -i "s/^ENV_INSTALL_CUSTOM_SCHEMA=.*/ENV_INSTALL_CUSTOM_SCHEMA=false/" .env
         fi
         echo -e "${CYAN}  Custom schema installation skipped${NC}"
     fi
 
+    log_entry "INFO" "Updating .env file with collected configuration"
     # Update .env with passwords
     sed -i "s/^ENV_DB_PASSWORD=.*/ENV_DB_PASSWORD=$DB_PASSWORD/" .env
     sed -i "s/^ENV_DB_DEFAULT_PASSWORD=.*/ENV_DB_DEFAULT_PASSWORD=$DB_PASSWORD/" .env
@@ -484,12 +585,14 @@ if [ "$SECRET_PROVIDER" == "manual" ]; then
     sed -i "s/^ENV_APEX_REST_PUBLIC_USER_PASSWORD=.*/ENV_APEX_REST_PUBLIC_USER_PASSWORD=$APEX_REST_PUBLIC_USER_PASSWORD/" .env
 
 elif [ "$SECRET_PROVIDER" == "bitwarden" ] || [ "$SECRET_PROVIDER" == "bitwarden-selfhosted" ]; then
+    log_entry "INFO" "Bitwarden Secrets Manager mode"
     echo ""
     echo -e "${BOLD}Bitwarden Secrets Manager Configuration${NC}"
     echo ""
 
     # Check if bws is installed
     if ! command -v bws &> /dev/null; then
+        log_entry "INFO" "Installing bws CLI"
         echo -e "${YELLOW}bws CLI is not installed. Installing...${NC}"
         ./src/scripts/setup/setup-bitwarden.sh
     fi
@@ -497,9 +600,11 @@ elif [ "$SECRET_PROVIDER" == "bitwarden" ] || [ "$SECRET_PROVIDER" == "bitwarden
     read -s -p "BWS Access Token: " BWS_ACCESS_TOKEN
     echo ""
     read -p "BWS Project ID: " BWS_PROJECT_ID
+    log_entry "INFO" "BWS Project ID: ${BWS_PROJECT_ID}"
 
     if [ "$SECRET_PROVIDER" == "bitwarden-selfhosted" ]; then
         read -p "Bitwarden Server URL: " BWS_API_URL
+        log_entry "INFO" "Bitwarden self-hosted URL: ${BWS_API_URL}"
         export BWS_API_URL
     fi
 
@@ -508,10 +613,12 @@ elif [ "$SECRET_PROVIDER" == "bitwarden" ] || [ "$SECRET_PROVIDER" == "bitwarden
 
     echo ""
     echo "Fetching secrets from Bitwarden..."
+    log_entry "INFO" "Fetching secrets from Bitwarden..."
     DB_PASSWORD=$(bws secret list 2>/dev/null | jq -r '.[] | select(.key == "oracle_db_password") | .value')
     APEX_PASSWORD=$(bws secret list 2>/dev/null | jq -r '.[] | select(.key == "oracle_apex_admin_password") | .value')
 
     if [ -z "$DB_PASSWORD" ] || [ -z "$APEX_PASSWORD" ]; then
+        log_entry "ERROR" "Failed to fetch secrets from Bitwarden"
         echo -e "${RED}Error: Failed to fetch secrets!${NC}"
         echo "Please verify these secrets exist: oracle_db_password, oracle_apex_admin_password"
         exit 1
@@ -521,15 +628,18 @@ elif [ "$SECRET_PROVIDER" == "bitwarden" ] || [ "$SECRET_PROVIDER" == "bitwarden
     sed -i "s/^ENV_DB_DEFAULT_PASSWORD=.*/ENV_DB_DEFAULT_PASSWORD=$DB_PASSWORD/" .env
     sed -i "s/^ENV_APEX_ADMIN_PASSWORD=.*/ENV_APEX_ADMIN_PASSWORD=$APEX_PASSWORD/" .env
 
+    log_entry "INFO" "Secrets fetched from Bitwarden successfully"
     echo -e "${GREEN}✓${NC} Secrets fetched and configured"
 
 elif [ "$SECRET_PROVIDER" == "infisical" ] || [ "$SECRET_PROVIDER" == "infisical-selfhosted" ]; then
+    log_entry "INFO" "Infisical Secrets Manager mode"
     echo ""
     echo -e "${BOLD}Infisical Configuration${NC}"
     echo ""
 
     # Check if infisical is installed
     if ! command -v infisical &> /dev/null; then
+        log_entry "INFO" "Installing Infisical CLI"
         echo -e "${YELLOW}Infisical CLI is not installed. Installing...${NC}"
         ./src/scripts/setup/setup-infisical.sh
     fi
@@ -537,11 +647,14 @@ elif [ "$SECRET_PROVIDER" == "infisical" ] || [ "$SECRET_PROVIDER" == "infisical
     read -s -p "Infisical Token: " INFISICAL_TOKEN
     echo ""
     read -p "Infisical Project ID: " INFISICAL_PROJECT_ID
+    log_entry "INFO" "Infisical Project ID: ${INFISICAL_PROJECT_ID}"
     read -p "Environment [dev]: " INFISICAL_ENVIRONMENT
     INFISICAL_ENVIRONMENT="${INFISICAL_ENVIRONMENT:-dev}"
+    log_entry "INFO" "Infisical environment: ${INFISICAL_ENVIRONMENT}"
 
     if [ "$SECRET_PROVIDER" == "infisical-selfhosted" ]; then
         read -p "Infisical Server URL: " INFISICAL_API_URL
+        log_entry "INFO" "Infisical self-hosted URL: ${INFISICAL_API_URL}"
         export INFISICAL_API_URL
     fi
 
@@ -551,10 +664,12 @@ elif [ "$SECRET_PROVIDER" == "infisical" ] || [ "$SECRET_PROVIDER" == "infisical
 
     echo ""
     echo "Fetching secrets from Infisical..."
+    log_entry "INFO" "Fetching secrets from Infisical..."
     DB_PASSWORD=$(infisical secrets get oracle_db_password --plain 2>/dev/null || infisical secrets get ORACLE_DB_PASSWORD --plain 2>/dev/null)
     APEX_PASSWORD=$(infisical secrets get oracle_apex_admin_password --plain 2>/dev/null || infisical secrets get ORACLE_APEX_ADMIN_PASSWORD --plain 2>/dev/null)
 
     if [ -z "$DB_PASSWORD" ] || [ -z "$APEX_PASSWORD" ]; then
+        log_entry "ERROR" "Failed to fetch secrets from Infisical"
         echo -e "${RED}Error: Failed to fetch secrets!${NC}"
         echo "Please verify these secrets exist: oracle_db_password, oracle_apex_admin_password"
         exit 1
@@ -564,16 +679,20 @@ elif [ "$SECRET_PROVIDER" == "infisical" ] || [ "$SECRET_PROVIDER" == "infisical
     sed -i "s/^ENV_DB_DEFAULT_PASSWORD=.*/ENV_DB_DEFAULT_PASSWORD=$DB_PASSWORD/" .env
     sed -i "s/^ENV_APEX_ADMIN_PASSWORD=.*/ENV_APEX_ADMIN_PASSWORD=$APEX_PASSWORD/" .env
 
+    log_entry "INFO" "Secrets fetched from Infisical successfully"
     echo -e "${GREEN}✓${NC} Secrets fetched and configured"
 
 else
+    log_entry "INFO" "Using passwords from .env file"
     echo ""
     echo -e "${BOLD}Checking passwords from .env file${NC}"
     source .env
     if [ -z "$ENV_DB_PASSWORD" ] || [ -z "$ENV_APEX_ADMIN_PASSWORD" ]; then
+        log_entry "ERROR" "Passwords not configured in .env file"
         echo -e "${RED}Error: Passwords are not configured in .env file!${NC}"
         exit 1
     fi
+    log_entry "INFO" "Passwords found in .env file"
     echo -e "${GREEN}✓${NC} Passwords found in .env file"
 fi
 
@@ -617,17 +736,25 @@ sed -i "s/^ENV_DB_SID=.*/ENV_DB_SID=$DB_SID/" .env
 sed -i "s/^ENV_DB_SERVICE=.*/ENV_DB_SERVICE=$DB_PDB/" .env
 
 ################################################################################
-# Step 5: Clean and Build Containers
+# Step 6: Clean and Build Containers
 ################################################################################
+log_entry "INFO" "STEP 6: Clean and Build Containers"
+log_entry "INFO" "Configuration summary:"
+log_entry "INFO" "  Base image: ${BASE_IMAGE}"
+log_entry "INFO" "  Database: Oracle ${DB_VERSION} (${DB_IMAGE})"
+log_entry "INFO" "  ORDS mode: ${ORDS_MODE}"
+log_entry "INFO" "  Secret provider: ${SECRET_PROVIDER}"
 echo ""
 echo -e "${BLUE}[5/8]${NC} ${BOLD}Cleaning and Building Containers${NC}"
 echo ""
 
 # Stop and remove existing containers and volumes
+log_entry "INFO" "Stopping existing containers..."
 echo "Stopping existing containers..."
 podman-compose down -v 2>/dev/null || true
 
 # Remove old images to force fresh build
+log_entry "INFO" "Removing old images..."
 echo "Removing old images..."
 podman rmi -f apex-oracle-server:latest 2>/dev/null || true
 podman rmi -f baw-builder:latest 2>/dev/null || true
@@ -635,6 +762,7 @@ podman rmi -f localhost/apex-oracle-server:latest 2>/dev/null || true
 podman rmi -f localhost/baw-builder:latest 2>/dev/null || true
 
 echo ""
+log_entry "INFO" "Building containers with ${BASE_IMAGE} base image and Oracle ${DB_VERSION} database..."
 echo "Building containers with $BASE_IMAGE base image and Oracle $DB_VERSION database..."
 echo "(this may take several minutes)"
 echo ""
@@ -645,12 +773,14 @@ podman-compose -f docker-compose.yml build --no-cache 2>&1 | while read line; do
     fi
 done
 
+log_entry "INFO" "Containers built successfully"
 echo ""
 echo -e "${GREEN}✓${NC} Containers built"
 
 ################################################################################
-# Step 6: Start Containers
+# Step 7: Start Containers
 ################################################################################
+log_entry "INFO" "STEP 7: Starting Containers"
 echo ""
 echo -e "${BLUE}[6/8]${NC} ${BOLD}Starting Containers${NC}"
 echo ""
@@ -658,11 +788,13 @@ echo ""
 podman-compose up -d
 
 echo ""
+log_entry "INFO" "Waiting for database to start..."
 echo "Waiting for database to start..."
 
 # Wait for database to be healthy
 for i in {1..60}; do
     if podman exec apex-oracle-database /opt/oracle/checkDBStatus.sh &>/dev/null; then
+        log_entry "INFO" "Database started successfully"
         echo -e "${GREEN}✓${NC} Database started"
         break
     fi
@@ -671,8 +803,9 @@ for i in {1..60}; do
 done
 
 ################################################################################
-# Step 7: Install APEX in Database Container
+# Step 8: Install APEX in Database Container
 ################################################################################
+log_entry "INFO" "STEP 8: Installing APEX in Database Container"
 echo ""
 echo -e "${BLUE}[7/8]${NC} ${BOLD}Installing APEX in Database Container${NC}"
 echo ""
@@ -683,20 +816,25 @@ echo ""
 # Copy APEX install script to database container and run it
 APEX_DB_SCRIPT="./src/scripts/oracle/apex/install-db.sh"
 if [ -f "$APEX_DB_SCRIPT" ]; then
+    log_entry "INFO" "Copying APEX install script to database container"
     # Copy script to database container
     podman cp "$APEX_DB_SCRIPT" apex-oracle-database:/tmp/install-apex-db.sh
 
     # Run APEX installation from database container
+    log_entry "INFO" "Running APEX database installation..."
     if podman exec apex-oracle-database bash /tmp/install-apex-db.sh 2>&1 | tee /tmp/apex-db-install.log; then
+        log_entry "INFO" "APEX database installation completed successfully"
         echo ""
         echo -e "${GREEN}✓${NC} APEX database installation completed"
     else
+        log_entry "ERROR" "APEX database installation failed"
         echo ""
         echo -e "${RED}APEX database installation failed!${NC}"
         echo "Check logs: /tmp/apex-db-install.log"
         exit 1
     fi
 else
+    log_entry "WARN" "APEX database install script not found at ${APEX_DB_SCRIPT}"
     echo -e "${YELLOW}Warning: APEX database install script not found at $APEX_DB_SCRIPT${NC}"
     echo "Falling back to server container installation..."
 
@@ -706,12 +844,14 @@ else
 
     for i in {1..180}; do
         if podman logs apex-oracle-server 2>&1 | grep -q "ORDS Deployment Mode:\|Installation Complete\|APEX Access URLs"; then
+            log_entry "INFO" "APEX installation completed (legacy mode)"
             echo ""
             echo -e "${GREEN}✓${NC} APEX installation completed"
             kill $LOG_PID 2>/dev/null
             break
         fi
         if podman logs apex-oracle-server 2>&1 | grep -q "FATAL\|installation failed"; then
+            log_entry "ERROR" "APEX installation failed (legacy mode)"
             echo ""
             echo -e "${RED}An error occurred during installation!${NC}"
             kill $LOG_PID 2>/dev/null
@@ -723,8 +863,9 @@ else
 fi
 
 ################################################################################
-# Step 8: Start ORDS in Server Container
+# Step 9: Start ORDS in Server Container
 ################################################################################
+log_entry "INFO" "STEP 9: Starting ORDS in Server Container"
 echo ""
 echo -e "${BLUE}[8/8]${NC} ${BOLD}Starting ORDS in Server Container${NC}"
 echo ""
@@ -733,13 +874,17 @@ echo "Installing and starting ORDS..."
 # Copy and run ORDS setup in server container
 ORDS_SCRIPT="./src/scripts/oracle/apex/install-ords.sh"
 if [ -f "$ORDS_SCRIPT" ]; then
+    log_entry "INFO" "Copying ORDS install script to server container"
     podman cp "$ORDS_SCRIPT" apex-oracle-server:/tmp/install-ords.sh
 fi
 
+log_entry "INFO" "Running ORDS installation..."
 if podman exec apex-oracle-server bash -c '/tmp/install-ords.sh' 2>&1 | tee /tmp/ords-install.log; then
+    log_entry "INFO" "ORDS installation completed successfully"
     echo ""
     echo -e "${GREEN}✓${NC} ORDS installation completed"
 else
+    log_entry "WARN" "ORDS installation had warnings"
     echo ""
     echo -e "${YELLOW}!${NC} ORDS installation had warnings (check logs)"
 fi
@@ -781,3 +926,35 @@ echo "  podman exec -it apex-oracle-server bash  # Enter container"
 echo "  podman-compose down                  # Stop"
 echo "  podman-compose up -d                 # Start"
 echo ""
+
+################################################################################
+# Log completion
+################################################################################
+log_entry "INFO" "Installation completed successfully"
+log_entry "INFO" "Total installation time: $SECONDS seconds"
+
+# Write log footer
+{
+    echo ""
+    echo "================================================================================"
+    echo "Installation completed: $(date '+%Y-%m-%d %H:%M:%S')"
+    echo "Total duration: $SECONDS seconds"
+    echo "================================================================================"
+}
+
+# Filter errors from the main log file to create error log
+echo "Filtering errors from log..."
+filter_errors_from_log
+
+# Show log file locations
+echo -e "${CYAN}Log files:${NC}"
+echo "  Full log:   ${LOG_FILE}"
+echo "  Error log:  ${ERROR_LOG_FILE}"
+echo ""
+
+# Check if there were any errors
+if [ -s "$ERROR_LOG_FILE" ]; then
+    ERROR_COUNT=$(wc -l < "$ERROR_LOG_FILE")
+    echo -e "${YELLOW}Note:${NC} ${ERROR_COUNT} warning/error lines were logged. Check: ${ERROR_LOG_FILE}"
+    echo ""
+fi

@@ -29,7 +29,7 @@ as
    * @return blob File content
    */
   function blob_to_file(
-    p_blob in blob nocopy
+    p_blob in blob
     , p_filename in varchar2
     , p_mime_type in varchar2 default 'application/octet-stream'
   ) return blob;
@@ -51,7 +51,7 @@ as
    * @return blob BLOB content
    */
   function file_to_blob(
-    p_file_content in blob nocopy
+    p_file_content in blob
   ) return blob;
 
   /**
@@ -68,7 +68,7 @@ as
    * @return blob BLOB content
    */
   function clob_to_blob(
-    p_clob in clob nocopy
+    p_clob in clob
   ) return blob;
 
   /**
@@ -78,7 +78,7 @@ as
    * @return clob CLOB content
    */
   function blob_to_clob(
-    p_blob in blob nocopy
+    p_blob in blob
   ) return clob;
 
 end lib_util_pkg;

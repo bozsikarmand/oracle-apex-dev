@@ -403,65 +403,77 @@ EOSQL
     log_success "Oracle schema ${DEV_WORKSPACE} ready"
 
     # Now create the APEX workspace
+    # NOTE: Always recreate workspace to ensure clean state (fixes auth issues)
     log_info "Creating APEX workspace ${DEV_WORKSPACE}..."
     sql sys/${SYS_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE} as sysdba <<EOSQL
 ALTER SESSION SET CONTAINER=FREEPDB1;
+SET SERVEROUTPUT ON SIZE UNLIMITED
 
 DECLARE
     v_workspace_id NUMBER;
+    v_workspace_exists NUMBER;
 BEGIN
     -- Check if workspace already exists
-    BEGIN
-        SELECT workspace_id INTO v_workspace_id
-        FROM apex_workspaces
-        WHERE workspace = '${DEV_WORKSPACE}';
+    SELECT COUNT(*) INTO v_workspace_exists
+    FROM apex_workspaces
+    WHERE workspace = UPPER('${DEV_WORKSPACE}');
 
-        DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} already exists (ID: ' || v_workspace_id || ')');
-    EXCEPTION
-        WHEN NO_DATA_FOUND THEN
-            -- Create workspace
-            APEX_INSTANCE_ADMIN.ADD_WORKSPACE(
-                p_workspace_id   => NULL,
-                p_workspace      => '${DEV_WORKSPACE}',
-                p_primary_schema => '${DEV_WORKSPACE}',
-                p_additional_schemas => NULL
-            );
-            DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} created');
+    -- If workspace exists, delete it first to ensure clean state
+    IF v_workspace_exists > 0 THEN
+        DBMS_OUTPUT.PUT_LINE('Removing existing workspace ${DEV_WORKSPACE}...');
+        APEX_INSTANCE_ADMIN.REMOVE_WORKSPACE(
+            p_workspace         => UPPER('${DEV_WORKSPACE}'),
+            p_drop_users        => 'N',
+            p_drop_tablespaces  => 'N'
+        );
+        COMMIT;
+        DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} removed');
+    END IF;
 
-            SELECT workspace_id INTO v_workspace_id
-            FROM apex_workspaces
-            WHERE workspace = '${DEV_WORKSPACE}';
-    END;
+    -- Create fresh workspace
+    APEX_INSTANCE_ADMIN.ADD_WORKSPACE(
+        p_workspace      => UPPER('${DEV_WORKSPACE}'),
+        p_primary_schema => UPPER('${DEV_WORKSPACE}')
+    );
+    DBMS_OUTPUT.PUT_LINE('Workspace ${DEV_WORKSPACE} created');
 
-    -- Set workspace context
-    APEX_UTIL.SET_WORKSPACE('${DEV_WORKSPACE}');
+    -- Get the new workspace_id
+    SELECT workspace_id INTO v_workspace_id
+    FROM apex_workspaces
+    WHERE workspace = UPPER('${DEV_WORKSPACE}');
+
+    DBMS_OUTPUT.PUT_LINE('Workspace ID: ' || v_workspace_id);
+
+    -- Set workspace context BEFORE creating user
+    APEX_UTIL.SET_WORKSPACE(UPPER('${DEV_WORKSPACE}'));
     APEX_UTIL.SET_SECURITY_GROUP_ID(v_workspace_id);
 
-    -- Remove existing user if exists
-    BEGIN
-        APEX_UTIL.REMOVE_USER(p_user_name => '${DEV_USERNAME}');
-        DBMS_OUTPUT.PUT_LINE('Removed existing user ${DEV_USERNAME}');
-    EXCEPTION
-        WHEN OTHERS THEN NULL;
-    END;
-
-    -- Create developer user
+    -- Create developer user with explicit settings
     APEX_UTIL.CREATE_USER(
-        p_user_name => '${DEV_USERNAME}',
-        p_email_address => '${DEV_EMAIL}',
-        p_web_password => '${DEV_PASSWORD}',
-        p_developer_privs => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
-        p_change_password_on_first_use => 'N'
+        p_user_name                    => UPPER('${DEV_USERNAME}'),
+        p_email_address                => '${DEV_EMAIL}',
+        p_web_password                 => '${DEV_PASSWORD}',
+        p_developer_privs              => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
+        p_default_schema               => UPPER('${DEV_WORKSPACE}'),
+        p_change_password_on_first_use => 'N',
+        p_account_locked               => 'N'
     );
 
+    DBMS_OUTPUT.PUT_LINE('Developer user ${DEV_USERNAME} created');
+
     COMMIT;
-    DBMS_OUTPUT.PUT_LINE('Developer user ${DEV_USERNAME} created in workspace ${DEV_WORKSPACE}');
+    DBMS_OUTPUT.PUT_LINE('Developer workspace setup complete');
 END;
 /
 
--- Verify workspace and user
+-- Verify workspace and user status
+COLUMN status FORMAT A80
 SELECT 'Workspace: ' || workspace || ' (ID: ' || workspace_id || ')' AS status
-FROM apex_workspaces WHERE workspace = '${DEV_WORKSPACE}';
+FROM apex_workspaces WHERE workspace = UPPER('${DEV_WORKSPACE}');
+
+SELECT 'User: ' || user_name || ' | Locked: ' || account_locked || ' | Failed: ' || failed_access_attempts AS status
+FROM apex_workspace_apex_users
+WHERE workspace_name = UPPER('${DEV_WORKSPACE}') AND user_name = UPPER('${DEV_USERNAME}');
 
 EXIT
 EOSQL
@@ -699,11 +711,20 @@ log_success "ORDS configuration verified - SQL Developer Web is enabled"
 ################################################################################
 log_info "Step 9: Configuring ORDS connection pool..."
 
-# Skip if already configured during install
-if [ -f "${ORDS_CONFIG}/databases/default/pool.xml" ]; then
-    log_info "ORDS pool already configured during installation"
-else
-    cat > ${ORDS_CONFIG}/databases/default/pool.xml << POOLEOF
+# ALWAYS update the pool.xml to ensure password matches ORDS_PUBLIC_USER in database
+# This fixes 404 errors caused by password mismatch between pool.xml and database
+log_info "Updating ORDS pool configuration with current password..."
+
+# First, ensure ORDS_PUBLIC_USER password matches in database
+sql sys/${SYS_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE} as sysdba << EOSQL > /dev/null 2>&1
+ALTER SESSION SET CONTAINER=FREEPDB1;
+ALTER USER ORDS_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK;
+EXIT
+EOSQL
+
+# Create/update pool.xml with correct password
+mkdir -p ${ORDS_CONFIG}/databases/default
+cat > ${ORDS_CONFIG}/databases/default/pool.xml << POOLEOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">
 <properties>
@@ -721,9 +742,9 @@ else
 </properties>
 POOLEOF
 
-    # Update global settings
-    mkdir -p ${ORDS_CONFIG}/global
-    cat > ${ORDS_CONFIG}/global/settings.xml << SETTINGSEOF
+# Update global settings
+mkdir -p ${ORDS_CONFIG}/global
+cat > ${ORDS_CONFIG}/global/settings.xml << SETTINGSEOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">
 <properties>
@@ -734,9 +755,8 @@ POOLEOF
 <entry key="jdbc.statementTimeout">900</entry>
 </properties>
 SETTINGSEOF
-    
-    log_info "ORDS configuration files created"
-fi
+
+log_success "ORDS pool configuration updated"
 
 # Always verify/update settings to ensure proper config
 if [ -f "${ORDS_CONFIG}/global/settings.xml" ]; then
@@ -1186,7 +1206,11 @@ esac
 ################################################################################
 log_info "Step 14: Starting ORDS/Tomcat with HTTPS..."
 
-if [ "$SSL_READY" = true ]; then
+# Skip ORDS/Tomcat start if caller will handle it (e.g., startup.sh runs Tomcat in foreground)
+if [ "$BAW_SKIP_ORDS_START" = "true" ]; then
+    log_info "Skipping ORDS/Tomcat start (BAW_SKIP_ORDS_START=true, caller will start it)"
+    USE_HTTPS=true
+elif [ "$SSL_READY" = true ]; then
     # Handle HTTPS based on deployment mode
     case "${ORDS_DEPLOYMENT_MODE}" in
         tomcat)

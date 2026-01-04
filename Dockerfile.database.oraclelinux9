@@ -1,0 +1,300 @@
+# ============================================
+# Custom Oracle Database Container
+# Base Image: Oracle Linux 9
+# ============================================
+# This Dockerfile builds Oracle Database (Free/XE) on OL9
+# Based on Oracle's official docker-images repository patterns
+
+ARG DB_EDITION=free
+ARG DB_VERSION=26ai
+ARG ORACLE_SID=FREE
+ARG ORACLE_PDB=FREEPDB1
+
+# Stage 1: Builder - Download and prepare Oracle DB
+FROM oraclelinux:9 AS builder
+
+ARG DB_RPM_URL
+ARG DB_EDITION
+
+# Install download tools
+RUN dnf install -y curl wget && dnf clean all
+
+# Create directories
+RUN mkdir -p /opt/oracle/rpm
+
+WORKDIR /opt/oracle/rpm
+
+# Download Oracle Database RPM
+RUN echo "Downloading Oracle Database RPM..." && \
+    if [ -n "$DB_RPM_URL" ]; then \
+        curl -L -o oracle-database.rpm "$DB_RPM_URL" || \
+        wget -O oracle-database.rpm "$DB_RPM_URL"; \
+    else \
+        echo "ERROR: DB_RPM_URL not provided" && exit 1; \
+    fi && \
+    ls -la /opt/oracle/rpm/
+
+# Stage 2: Runtime
+FROM oraclelinux:9
+
+ARG DB_EDITION=free
+ARG DB_VERSION=26ai
+ARG ORACLE_SID=FREE
+ARG ORACLE_PDB=FREEPDB1
+
+# Environment variables - set dynamically based on version
+ENV ORACLE_BASE=/opt/oracle \
+    ORACLE_SID=${ORACLE_SID} \
+    ORACLE_PDB=${ORACLE_PDB} \
+    NLS_LANG=AMERICAN_AMERICA.AL32UTF8 \
+    ENABLE_ARCHIVELOG=false \
+    DB_VERSION=${DB_VERSION}
+
+# Set ORACLE_HOME based on edition/version
+RUN if [ "$DB_EDITION" = "xe" ]; then \
+        echo "export ORACLE_HOME=/opt/oracle/product/21c/dbhomeXE" > /etc/profile.d/oracle.sh && \
+        echo "/opt/oracle/product/21c/dbhomeXE" > /tmp/oracle_home; \
+    elif [ "$DB_VERSION" = "26ai" ]; then \
+        echo "export ORACLE_HOME=/opt/oracle/product/26ai/dbhomeFree" > /etc/profile.d/oracle.sh && \
+        echo "/opt/oracle/product/26ai/dbhomeFree" > /tmp/oracle_home; \
+    else \
+        echo "export ORACLE_HOME=/opt/oracle/product/23ai/dbhomeFree" > /etc/profile.d/oracle.sh && \
+        echo "/opt/oracle/product/23ai/dbhomeFree" > /tmp/oracle_home; \
+    fi
+
+# Install required packages
+# Note: OL9 uses different package names and repos
+RUN dnf install -y oracle-epel-release-el9 && \
+    dnf install -y \
+        bc \
+        file \
+        hostname \
+        libaio \
+        libnsl \
+        net-tools \
+        openssl \
+        procps-ng \
+        sudo \
+        tar \
+        unzip \
+        vi \
+        xz \
+        compat-openssl11 \
+        dnf-utils \
+        zip \
+    && dnf clean all
+
+# Install additional compatibility libraries for Oracle RPMs
+RUN dnf install -y \
+        glibc-devel \
+        ksh \
+        make \
+        binutils \
+        gcc \
+        libaio-devel \
+        libstdc++-devel \
+        sysstat \
+    2>/dev/null || true && \
+    dnf clean all
+
+# Install the correct preinstall package based on DB version
+# 26ai uses oracle-ai-database-preinstall-26ai
+# 23ai uses oracle-database-preinstall-23ai
+# 21c uses oracle-database-preinstall-21c
+RUN echo "Installing preinstall package for DB_VERSION=$DB_VERSION, DB_EDITION=$DB_EDITION" && \
+    if [ "$DB_VERSION" = "26ai" ]; then \
+        echo "Installing oracle-ai-database-preinstall-26ai..." && \
+        dnf install -y oracle-ai-database-preinstall-26ai; \
+    elif [ "$DB_EDITION" = "xe" ] || [ "$DB_VERSION" = "21c" ]; then \
+        echo "Installing oracle-database-preinstall-21c..." && \
+        dnf install -y oracle-database-preinstall-21c; \
+    else \
+        echo "Installing oracle-database-preinstall-23ai..." && \
+        dnf install -y oracle-database-preinstall-23ai; \
+    fi && \
+    dnf clean all
+
+# Copy RPM from builder stage
+COPY --from=builder /opt/oracle/rpm/oracle-database.rpm /tmp/oracle-database.rpm
+
+# Install Oracle Database RPM
+# Use dnf localinstall for proper dependency handling
+# ORACLE_DOCKER_INSTALL=true is required for container installations (26ai+)
+# Fall back to rpm --nodeps if dnf fails (some RPMs have strict EL8 dependencies)
+RUN echo "Installing Oracle Database RPM..." && \
+    export ORACLE_DOCKER_INSTALL=true && \
+    (dnf -y localinstall /tmp/oracle-database.rpm || \
+     (echo "dnf localinstall failed, trying rpm with --nodeps..." && \
+      rpm -ivh --nodeps /tmp/oracle-database.rpm)) && \
+    rm -f /tmp/oracle-database.rpm && \
+    dnf clean all
+
+# Create oracle user directories if they don't exist
+RUN mkdir -p /opt/oracle/oradata && \
+    mkdir -p /opt/oracle/scripts/setup && \
+    mkdir -p /opt/oracle/scripts/startup
+
+# Copy database setup and startup scripts
+COPY ./src/scripts/database/*.sh /opt/oracle/scripts/
+
+# Make scripts executable
+RUN if [ -d /opt/oracle/scripts ]; then \
+        chmod +x /opt/oracle/scripts/*.sh 2>/dev/null || true; \
+    fi
+
+# Create checkDBStatus.sh script (for healthcheck compatibility)
+RUN echo '#!/bin/bash' > /opt/oracle/checkDBStatus.sh && \
+    echo 'export ORACLE_SID=${ORACLE_SID:-FREE}' >> /opt/oracle/checkDBStatus.sh && \
+    echo '' >> /opt/oracle/checkDBStatus.sh && \
+    echo '# Determine ORACLE_HOME' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'if [ -d "/opt/oracle/product/21c/dbhomeXE" ]; then' >> /opt/oracle/checkDBStatus.sh && \
+    echo '    export ORACLE_HOME=/opt/oracle/product/21c/dbhomeXE' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'elif [ -d "/opt/oracle/product/26ai/dbhomeFree" ]; then' >> /opt/oracle/checkDBStatus.sh && \
+    echo '    export ORACLE_HOME=/opt/oracle/product/26ai/dbhomeFree' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'elif [ -d "/opt/oracle/product/23ai/dbhomeFree" ]; then' >> /opt/oracle/checkDBStatus.sh && \
+    echo '    export ORACLE_HOME=/opt/oracle/product/23ai/dbhomeFree' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'fi' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'export PATH=$ORACLE_HOME/bin:$PATH' >> /opt/oracle/checkDBStatus.sh && \
+    echo '' >> /opt/oracle/checkDBStatus.sh && \
+    echo '# Check if database is running' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'pmon_pid=$(pgrep -f "ora_pmon_$ORACLE_SID")' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'if [ -z "$pmon_pid" ]; then' >> /opt/oracle/checkDBStatus.sh && \
+    echo '    exit 1' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'fi' >> /opt/oracle/checkDBStatus.sh && \
+    echo '' >> /opt/oracle/checkDBStatus.sh && \
+    echo '# Try SQL connection' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'result=$($ORACLE_HOME/bin/sqlplus -s / as sysdba <<EOF' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'set heading off feedback off' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'select status from v\$instance;' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'exit;' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'EOF' >> /opt/oracle/checkDBStatus.sh && \
+    echo ')' >> /opt/oracle/checkDBStatus.sh && \
+    echo '' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'if echo "$result" | grep -q "OPEN"; then' >> /opt/oracle/checkDBStatus.sh && \
+    echo '    exit 0' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'else' >> /opt/oracle/checkDBStatus.sh && \
+    echo '    exit 1' >> /opt/oracle/checkDBStatus.sh && \
+    echo 'fi' >> /opt/oracle/checkDBStatus.sh && \
+    chmod +x /opt/oracle/checkDBStatus.sh
+
+# Create setPassword.sh script
+RUN echo '#!/bin/bash' > /opt/oracle/setPassword.sh && \
+    echo 'export ORACLE_SID=${ORACLE_SID:-FREE}' >> /opt/oracle/setPassword.sh && \
+    echo '' >> /opt/oracle/setPassword.sh && \
+    echo '# Determine ORACLE_HOME' >> /opt/oracle/setPassword.sh && \
+    echo 'if [ -d "/opt/oracle/product/21c/dbhomeXE" ]; then' >> /opt/oracle/setPassword.sh && \
+    echo '    export ORACLE_HOME=/opt/oracle/product/21c/dbhomeXE' >> /opt/oracle/setPassword.sh && \
+    echo 'elif [ -d "/opt/oracle/product/26ai/dbhomeFree" ]; then' >> /opt/oracle/setPassword.sh && \
+    echo '    export ORACLE_HOME=/opt/oracle/product/26ai/dbhomeFree' >> /opt/oracle/setPassword.sh && \
+    echo 'elif [ -d "/opt/oracle/product/23ai/dbhomeFree" ]; then' >> /opt/oracle/setPassword.sh && \
+    echo '    export ORACLE_HOME=/opt/oracle/product/23ai/dbhomeFree' >> /opt/oracle/setPassword.sh && \
+    echo 'fi' >> /opt/oracle/setPassword.sh && \
+    echo 'export PATH=$ORACLE_HOME/bin:$PATH' >> /opt/oracle/setPassword.sh && \
+    echo '' >> /opt/oracle/setPassword.sh && \
+    echo 'NEW_PASSWORD=$1' >> /opt/oracle/setPassword.sh && \
+    echo '' >> /opt/oracle/setPassword.sh && \
+    echo 'if [ -z "$NEW_PASSWORD" ]; then' >> /opt/oracle/setPassword.sh && \
+    echo '    echo "Usage: setPassword.sh <new_password>"' >> /opt/oracle/setPassword.sh && \
+    echo '    exit 1' >> /opt/oracle/setPassword.sh && \
+    echo 'fi' >> /opt/oracle/setPassword.sh && \
+    echo '' >> /opt/oracle/setPassword.sh && \
+    echo '$ORACLE_HOME/bin/sqlplus -s / as sysdba <<EOF' >> /opt/oracle/setPassword.sh && \
+    echo 'ALTER USER SYS IDENTIFIED BY "$NEW_PASSWORD";' >> /opt/oracle/setPassword.sh && \
+    echo 'ALTER USER SYSTEM IDENTIFIED BY "$NEW_PASSWORD";' >> /opt/oracle/setPassword.sh && \
+    echo 'exit;' >> /opt/oracle/setPassword.sh && \
+    echo 'EOF' >> /opt/oracle/setPassword.sh && \
+    chmod +x /opt/oracle/setPassword.sh
+
+# Create runOracle.sh startup script
+RUN echo '#!/bin/bash' > /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo '# Oracle Database Startup Script' >> /opt/oracle/runOracle.sh && \
+    echo 'export ORACLE_SID=${ORACLE_SID:-FREE}' >> /opt/oracle/runOracle.sh && \
+    echo 'export ORACLE_PDB=${ORACLE_PDB:-FREEPDB1}' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo '# Determine ORACLE_HOME based on what is installed' >> /opt/oracle/runOracle.sh && \
+    echo 'if [ -d "/opt/oracle/product/21c/dbhomeXE" ]; then' >> /opt/oracle/runOracle.sh && \
+    echo '    export ORACLE_HOME=/opt/oracle/product/21c/dbhomeXE' >> /opt/oracle/runOracle.sh && \
+    echo '    INIT_SCRIPT=/etc/init.d/oracle-xe-21c' >> /opt/oracle/runOracle.sh && \
+    echo 'elif [ -d "/opt/oracle/product/26ai/dbhomeFree" ]; then' >> /opt/oracle/runOracle.sh && \
+    echo '    export ORACLE_HOME=/opt/oracle/product/26ai/dbhomeFree' >> /opt/oracle/runOracle.sh && \
+    echo '    INIT_SCRIPT=/etc/init.d/oracle-free-26ai' >> /opt/oracle/runOracle.sh && \
+    echo 'elif [ -d "/opt/oracle/product/23ai/dbhomeFree" ]; then' >> /opt/oracle/runOracle.sh && \
+    echo '    export ORACLE_HOME=/opt/oracle/product/23ai/dbhomeFree' >> /opt/oracle/runOracle.sh && \
+    echo '    INIT_SCRIPT=/etc/init.d/oracle-free-23ai' >> /opt/oracle/runOracle.sh && \
+    echo 'fi' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo 'export PATH=$ORACLE_HOME/bin:$PATH' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo '# Function to start database' >> /opt/oracle/runOracle.sh && \
+    echo 'start_database() {' >> /opt/oracle/runOracle.sh && \
+    echo '    echo "Starting Oracle Database..."' >> /opt/oracle/runOracle.sh && \
+    echo '    echo "ORACLE_HOME: $ORACLE_HOME"' >> /opt/oracle/runOracle.sh && \
+    echo '    echo "INIT_SCRIPT: $INIT_SCRIPT"' >> /opt/oracle/runOracle.sh && \
+    echo '    ' >> /opt/oracle/runOracle.sh && \
+    echo '    # Check if this is first run (create database)' >> /opt/oracle/runOracle.sh && \
+    echo '    if [ ! -d "/opt/oracle/oradata/$ORACLE_SID" ]; then' >> /opt/oracle/runOracle.sh && \
+    echo '        echo "First run detected, creating database..."' >> /opt/oracle/runOracle.sh && \
+    echo '        if [ -f "$INIT_SCRIPT" ]; then' >> /opt/oracle/runOracle.sh && \
+    echo '            (echo "${ORACLE_PWD:-Welcome1}"; echo "${ORACLE_PWD:-Welcome1}";) | $INIT_SCRIPT configure' >> /opt/oracle/runOracle.sh && \
+    echo '        else' >> /opt/oracle/runOracle.sh && \
+    echo '            echo "ERROR: Init script not found: $INIT_SCRIPT"' >> /opt/oracle/runOracle.sh && \
+    echo '            exit 1' >> /opt/oracle/runOracle.sh && \
+    echo '        fi' >> /opt/oracle/runOracle.sh && \
+    echo '    else' >> /opt/oracle/runOracle.sh && \
+    echo '        echo "Starting existing database..."' >> /opt/oracle/runOracle.sh && \
+    echo '        $ORACLE_HOME/bin/sqlplus -s / as sysdba <<EOF' >> /opt/oracle/runOracle.sh && \
+    echo 'startup;' >> /opt/oracle/runOracle.sh && \
+    echo 'alter pluggable database all open;' >> /opt/oracle/runOracle.sh && \
+    echo 'exit;' >> /opt/oracle/runOracle.sh && \
+    echo 'EOF' >> /opt/oracle/runOracle.sh && \
+    echo '    fi' >> /opt/oracle/runOracle.sh && \
+    echo '}' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo '# Function to run user scripts' >> /opt/oracle/runOracle.sh && \
+    echo 'run_user_scripts() {' >> /opt/oracle/runOracle.sh && \
+    echo '    SCRIPTS_DIR=$1' >> /opt/oracle/runOracle.sh && \
+    echo '    if [ -d "$SCRIPTS_DIR" ]; then' >> /opt/oracle/runOracle.sh && \
+    echo '        for f in $SCRIPTS_DIR/*; do' >> /opt/oracle/runOracle.sh && \
+    echo '            case "$f" in' >> /opt/oracle/runOracle.sh && \
+    echo '                *.sh)  echo "Running $f"; bash "$f" ;;' >> /opt/oracle/runOracle.sh && \
+    echo '                *.sql) echo "Running $f"; echo "@$f" | $ORACLE_HOME/bin/sqlplus -s / as sysdba ;;' >> /opt/oracle/runOracle.sh && \
+    echo '            esac' >> /opt/oracle/runOracle.sh && \
+    echo '        done' >> /opt/oracle/runOracle.sh && \
+    echo '    fi' >> /opt/oracle/runOracle.sh && \
+    echo '}' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo '# Trap SIGTERM for graceful shutdown' >> /opt/oracle/runOracle.sh && \
+    echo 'trap "echo Shutting down...; $ORACLE_HOME/bin/sqlplus -s / as sysdba <<< \"shutdown immediate;\"" SIGTERM SIGINT' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo '# Start database' >> /opt/oracle/runOracle.sh && \
+    echo 'start_database' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo '# Run setup scripts (first time only)' >> /opt/oracle/runOracle.sh && \
+    echo 'run_user_scripts /opt/oracle/scripts/setup' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo '# Run startup scripts (every time)' >> /opt/oracle/runOracle.sh && \
+    echo 'run_user_scripts /opt/oracle/scripts/startup' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo 'echo "Oracle Database is ready."' >> /opt/oracle/runOracle.sh && \
+    echo '' >> /opt/oracle/runOracle.sh && \
+    echo '# Keep container running' >> /opt/oracle/runOracle.sh && \
+    echo 'tail -f /dev/null &' >> /opt/oracle/runOracle.sh && \
+    echo 'wait' >> /opt/oracle/runOracle.sh && \
+    chmod +x /opt/oracle/runOracle.sh
+
+# Set proper permissions
+RUN chown -R oracle:oinstall /opt/oracle 2>/dev/null || true
+
+# Expose ports
+EXPOSE 1521 5500
+
+# Healthcheck
+HEALTHCHECK --interval=30s --timeout=30s --start-period=300s --retries=10 \
+    CMD /opt/oracle/checkDBStatus.sh || exit 1
+
+# Volume for persistent data
+VOLUME ["/opt/oracle/oradata"]
+
+# Default command
+CMD ["/opt/oracle/runOracle.sh"]

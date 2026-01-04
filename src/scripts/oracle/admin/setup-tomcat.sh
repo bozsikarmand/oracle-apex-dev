@@ -24,7 +24,7 @@ fi
 ################################################################################
 # Configuration
 ################################################################################
-TOMCAT_VERSION="${BAW_TOMCAT_VERSION:-10.1.31}"
+TOMCAT_VERSION="${BAW_TOMCAT_VERSION:-10.1.50}"
 TOMCAT_MAJOR_VERSION="${TOMCAT_VERSION%%.*}"
 TOMCAT_HOME="${BAW_TOMCAT_HOME:-/opt/tomcat}"
 TOMCAT_USER="${BAW_TOMCAT_USER:-tomcat}"
@@ -206,9 +206,12 @@ configure_tomcat() {
 
     log_info "ORDS config.dir will be: ${config_dir}"
 
+    # Use the WAR file directly - Tomcat will extract it automatically
+    # Using docBase pointing to the WAR file instead of extracted directory
+    # avoids issues with incomplete extraction
     cat > "${TOMCAT_HOME}/conf/Catalina/localhost/ords.xml" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
-<Context docBase="\${catalina.home}/webapps/ords" path="/ords">
+<Context docBase="\${catalina.home}/webapps/ords.war" path="/ords" unpackWAR="true" reloadable="false">
     <Parameter name="config.dir" value="${config_dir}" override="false"/>
 </Context>
 EOF
@@ -252,14 +255,34 @@ deploy_ords_war() {
     # Create webapps directory if not exists
     mkdir -p "${TOMCAT_HOME}/webapps"
 
-    # Remove old deployment if exists
+    # Remove old deployment if exists (both WAR and extracted directory)
     rm -rf "${TOMCAT_HOME}/webapps/ords"
     rm -f "${TOMCAT_HOME}/webapps/ords.war"
+
+    # Verify source WAR file exists and is valid
+    if [ ! -f "$ORDS_WAR" ]; then
+        log_error "Source ORDS WAR not found: $ORDS_WAR"
+        return 1
+    fi
+
+    # Check WAR file integrity (must be a valid ZIP/JAR)
+    if ! unzip -tq "$ORDS_WAR" > /dev/null 2>&1; then
+        log_error "ORDS WAR file is corrupt: $ORDS_WAR"
+        log_error "Please re-download ORDS"
+        return 1
+    fi
 
     # Copy WAR file
     cp "$ORDS_WAR" "${TOMCAT_HOME}/webapps/ords.war"
 
-    log_success "ORDS.war deployed to ${TOMCAT_HOME}/webapps/"
+    # Verify copy was successful
+    if [ ! -f "${TOMCAT_HOME}/webapps/ords.war" ]; then
+        log_error "Failed to copy ORDS WAR to Tomcat webapps"
+        return 1
+    fi
+
+    local war_size=$(du -h "${TOMCAT_HOME}/webapps/ords.war" | cut -f1)
+    log_success "ORDS.war deployed to ${TOMCAT_HOME}/webapps/ (${war_size})"
 }
 
 ################################################################################
@@ -364,6 +387,24 @@ create_service_scripts() {
 export CATALINA_HOME=${TOMCAT_HOME}
 export JAVA_HOME=\$(readlink -f /usr/bin/java | sed 's:/bin/java::')
 export JAVA_OPTS="-Xms512m -Xmx2g -Djava.security.egd=file:/dev/./urandom"
+
+# IMPORTANT: Kill any standalone ORDS process before starting Tomcat
+# They use the same ports (8080, 9443) and will conflict
+if pgrep -f "ords.*serve" > /dev/null 2>&1; then
+    echo "Stopping standalone ORDS first (port conflict)..."
+    pkill -9 -f "ords.*serve" 2>/dev/null || true
+    pkill -9 -f "java.*ords" 2>/dev/null || true
+    sleep 3
+fi
+
+# Also kill any existing Tomcat to ensure clean restart
+if pgrep -f "org.apache.catalina.startup.Bootstrap" > /dev/null 2>&1; then
+    echo "Stopping existing Tomcat..."
+    \${CATALINA_HOME}/bin/shutdown.sh 2>/dev/null || true
+    sleep 2
+    pkill -9 -f "org.apache.catalina.startup.Bootstrap" 2>/dev/null || true
+    sleep 2
+fi
 
 echo "Starting Tomcat..."
 echo "  CATALINA_HOME: \$CATALINA_HOME"
