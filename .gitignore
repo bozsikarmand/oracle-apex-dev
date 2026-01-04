@@ -107,6 +107,7 @@ tramp
 # ===========================================
 dist/
 build/
+!src/scripts/backbone/build/
 out/
 coverage/
 *.tsbuildinfo
