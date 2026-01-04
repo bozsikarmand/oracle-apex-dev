@@ -250,9 +250,59 @@ ENV_APEX_DEFAULT_WORKSPACE=INTERNAL
 
 <br>
 
-#### Step 3: Build Services
+#### Step 3: Run the Installer
 
-Build the Docker images with a clean build:
+The `install.sh` script handles the complete setup process:
+
+```bash
+# Standard installation (preserves existing data)
+./install.sh
+
+# Fresh installation (removes all data volumes)
+./install.sh --clean
+
+# Show help
+./install.sh --help
+```
+
+**Installer Options:**
+
+| Option | Description |
+|--------|-------------|
+| `--clean` | Removes existing Oracle data volumes before installation. Use this for a completely fresh install. |
+| `--no-cache` | Forces rebuild of container images (enabled by default). |
+| `--help` | Shows help message with usage information. |
+
+---
+
+**Magyar / Hungarian:**
+
+Az `install.sh` script kezeli a teljes telepítési folyamatot:
+
+```bash
+# Normál telepítés (megőrzi a meglévő adatokat)
+./install.sh
+
+# Tiszta telepítés (törli az összes adat volume-ot)
+./install.sh --clean
+
+# Súgó megjelenítése
+./install.sh --help
+```
+
+**Telepítő opciók:**
+
+| Opció | Leírás |
+|-------|--------|
+| `--clean` | Törli a meglévő Oracle adat volume-okat a telepítés előtt. Használd ezt teljesen friss telepítéshez. |
+| `--no-cache` | Kényszeríti a container image-ek újraépítését (alapértelmezetten bekapcsolva). |
+| `--help` | Megjeleníti a súgót a használati információkkal. |
+
+---
+
+##### Alternative: Manual Build
+
+If you prefer to build manually:
 
 ```bash
 docker-compose build --no-cache

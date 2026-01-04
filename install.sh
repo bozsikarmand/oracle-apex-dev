@@ -9,6 +9,51 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+################################################################################
+# ARGUMENT PARSING
+################################################################################
+CLEAN_VOLUMES=false
+NO_CACHE=true  # Always use --no-cache for builds (kept for compatibility)
+
+show_help() {
+    echo "Oracle APEX Development Environment - Installer"
+    echo ""
+    echo "Usage: $0 [OPTIONS]"
+    echo ""
+    echo "Options:"
+    echo "  --clean     Remove existing Oracle data volumes before installation"
+    echo "              (performs a completely fresh install)"
+    echo "  --no-cache  Force rebuild of container images (default, kept for compatibility)"
+    echo "  --help      Show this help message"
+    echo ""
+    echo "Examples:"
+    echo "  $0              # Normal installation (preserves existing data)"
+    echo "  $0 --clean      # Fresh installation (removes all data)"
+    echo ""
+    exit 0
+}
+
+for arg in "$@"; do
+    case $arg in
+        --clean)
+            CLEAN_VOLUMES=true
+            shift
+            ;;
+        --no-cache)
+            NO_CACHE=true  # Already default, but accept for compatibility
+            shift
+            ;;
+        --help|-h)
+            show_help
+            ;;
+        *)
+            echo "Unknown option: $arg"
+            echo "Use --help for usage information"
+            exit 1
+            ;;
+    esac
+done
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -772,6 +817,15 @@ echo ""
 log_entry "INFO" "Stopping existing containers..."
 echo "Stopping existing containers..."
 podman-compose down -v 2>/dev/null || true
+
+# Clean volumes if --clean flag was provided
+if [ "$CLEAN_VOLUMES" = true ]; then
+    log_entry "INFO" "Removing Oracle data volumes (--clean flag)..."
+    echo -e "${YELLOW}Removing Oracle data volumes for fresh install...${NC}"
+    podman volume rm apex_oracle_vol 2>/dev/null || true
+    podman volume rm apex_logs_vol 2>/dev/null || true
+    echo -e "${GREEN}✓${NC} Volumes removed"
+fi
 
 # Remove old images to force fresh build
 log_entry "INFO" "Removing old images..."
