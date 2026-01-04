@@ -9,7 +9,9 @@
 [![APEX](https://img.shields.io/badge/APEX-24.2-red.svg)](https://apex.oracle.com)
 [![ORDS](https://img.shields.io/badge/ORDS-25.4-success.svg)](https://www.oracle.com/database/technologies/appdev/rest.html)
 [![SQLcl](https://img.shields.io/badge/SQLcl-25.4-blueviolet.svg)](https://www.oracle.com/database/sqldeveloper/technologies/sqlcl/)
-[![Made with Love](https://img.shields.io/badge/Made%20with-%E2%9D%A4%EF%B8%8F-red.svg)](https://github.com/baw)
+[![Made with Love](https://img.shields.io/badge/Made%20with-%E2%9D%A4%EF%B8%8F-red.svg)](https://github.com/bozsikarmand)
+
+**English** | **[Magyar](README_HU.md)**
 
 </div>
 
@@ -635,20 +637,19 @@ For comprehensive guides, see the [src/docs](src/docs) directory:
 
 ## Contributors
 
-
-| Author | GitHub & LinkedIn account |
+| Author | GitHub |
 | :-  | :---- |
-| <div align="center"> <img src="https://github.com/baw.png" width="100px;" alt="Ahmed El-baw"/> <br> **Ahmed El-baw** (Creator & Maintainer) <br> Oracle Solutions Architect <br> Oracle ACE </div> | <div align="center"> <a href="https://github.com/baw">Github</a> & <a href="https://www.linkedin.com/in/baw">LinkedIn</a> </div> |
+| **Armand Viktor Bozsik** (Creator & Maintainer) | <a href="https://github.com/bozsikarmand">GitHub</a> |
 
 <br>
 
-### Contributing to the "Oracle Sandbox – Developer Environment". 
-We welcome you to join and contribute to the "🚀 **Oracle Sandbox – Developer Environment** 🚀". If you are interested in helping, please don’t hesitate to contact us at founder@example.com
+### Contributing
+We welcome contributions to this project. If you are interested in helping, please open an issue or submit a pull request.
 
 <br>
 
 ###### Suggestions & Issues
-> If you find any issues or have a great idea in mind, please create an issue on <a href="https://github.com/baw/oracle-database/issues">GitHub</a>.
+> If you find any issues or have a great idea in mind, please create an issue on <a href="https://github.com/bozsikarmand/oracle-apex-dev/issues">GitHub</a>.
 
 <br>
 
@@ -665,11 +666,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 </br>
 
-</br>
-
-<!--
-![Made with love in Egypt](https://madewithlove.now.sh/in?heart=true&template=for-the-badge)
--->
 <p align="center">
-Code with love ❤️ in Egypt for the Oracle development community.
+Made with ❤️ for the Oracle development community.
 </p>
