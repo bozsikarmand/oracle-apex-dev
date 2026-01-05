@@ -186,8 +186,9 @@ show_secrets_schema() {
     echo -e "${CYAN}PASSWORD REQUIREMENTS:${NC}"
     echo "  Length: 12-128 characters"
     echo "  Required: uppercase, lowercase, number, special char"
-    echo "  Allowed special: ! @ # \$ % ^ * ( ) _ + = - ."
-    echo "  FORBIDDEN: & < > \" ' \` \\ / | ; : , ? [ ] { } ~"
+    echo "  Allowed special: ! # \$ % ^ * ( ) _ + = - ."
+    echo "  FORBIDDEN: & < > \" ' \` \\ / | ; : , ? [ ] { } ~ @"
+    echo "  NOTE: @ is forbidden (breaks Oracle connection strings)"
     echo ""
 }
 

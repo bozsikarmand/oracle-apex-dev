@@ -9,10 +9,11 @@
 #   - Uppercase letters: A-Z
 #   - Lowercase letters: a-z
 #   - Numbers: 0-9
-#   - Safe special characters: ! @ # $ % ^ * ( ) _ + = - . ~
+#   - Safe special characters: ! # $ % ^ * ( ) _ + = - .
 #
-# FORBIDDEN characters (cause issues in XML, shell, SQL, or URLs):
-#   & < > " ' ` \ / | ; : , ? [ ] { }
+# FORBIDDEN characters (cause issues in XML, shell, SQL, URLs, or Oracle):
+#   & < > " ' ` \ / | ; : , ? [ ] { } ~ @
+#   NOTE: @ is forbidden because it's the separator in Oracle connection strings
 #
 # This ensures passwords work correctly in:
 # - Oracle Database
@@ -39,11 +40,12 @@ fi
 # Character sets
 ################################################################################
 # Safe special characters that work everywhere
-SAFE_SPECIAL='!@#$%^*()_+=-.'
+# NOTE: @ is FORBIDDEN because it's used in Oracle connection strings (user/pass@host)
+SAFE_SPECIAL='!#$%^*()_+=-.'
 # All allowed characters
-ALLOWED_CHARS='A-Za-z0-9!@#$%^*()_+=\-.'
-# Forbidden characters (XML, shell, SQL, URL problematic)
-FORBIDDEN_CHARS='&<>"'"'"'`\/|;:,?[]{}~'
+ALLOWED_CHARS='A-Za-z0-9!#$%^*()_+=\-.'
+# Forbidden characters (XML, shell, SQL, URL, Oracle connection string problematic)
+FORBIDDEN_CHARS='&<>"'"'"'`\/|;:,?[]{}~@'
 
 ################################################################################
 # Password length limits
@@ -88,6 +90,7 @@ validate_oracle_password() {
     [[ "$password" == *'{'* ]] && forbidden_found="${forbidden_found} {"
     [[ "$password" == *'}'* ]] && forbidden_found="${forbidden_found} }"
     [[ "$password" == *'~'* ]] && forbidden_found="${forbidden_found} ~"
+    [[ "$password" == *'@'* ]] && forbidden_found="${forbidden_found} @"
 
     if [ -n "$forbidden_found" ]; then
         errors+=("contains FORBIDDEN characters:$forbidden_found")
@@ -110,8 +113,8 @@ validate_oracle_password() {
     fi
 
     # Special character check (safe ones only)
-    if ! echo "$password" | grep -q '[!@#$%^*()_+=-]'; then
-        errors+=("must contain at least one special character (!@#\$%^*()_+=-)")
+    if ! echo "$password" | grep -q '[!#$%^*()_+=-]'; then
+        errors+=("must contain at least one special character (!#\$%^*()_+=-)")
     fi
 
     # Check for common weak patterns
@@ -148,16 +151,16 @@ show_password_requirements() {
     echo "    - At least 1 uppercase letter (A-Z)"
     echo "    - At least 1 lowercase letter (a-z)"
     echo "    - At least 1 number (0-9)"
-    echo "    - At least 1 special character from: ! @ # \$ % ^ * ( ) _ + = -"
+    echo "    - At least 1 special character from: ! # \$ % ^ * ( ) _ + = -"
     echo ""
     echo "  Allowed characters:"
     echo "    - Letters: A-Z a-z"
     echo "    - Numbers: 0-9"
-    echo "    - Special: ! @ # \$ % ^ * ( ) _ + = - ."
+    echo "    - Special: ! # \$ % ^ * ( ) _ + = - ."
     echo ""
     echo -e "  ${RED}FORBIDDEN characters:${NC}"
-    echo "    & < > \" ' \` \\ / | ; : , ? [ ] { } ~"
-    echo "    (These cause issues in XML, shell, SQL, or URLs)"
+    echo "    & < > \" ' \` \\ / | ; : , ? [ ] { } ~ @"
+    echo "    (@ breaks Oracle connection strings, others cause XML/shell/SQL issues)"
     echo ""
 }
 
@@ -180,7 +183,7 @@ generate_oracle_password() {
     local upper='ABCDEFGHIJKLMNOPQRSTUVWXYZ'
     local lower='abcdefghijklmnopqrstuvwxyz'
     local digits='0123456789'
-    local special='!@#$%^*()_+=-'
+    local special='!#$%^*()_+=-'
     local all="${upper}${lower}${digits}${special}"
 
     # Ensure at least one of each required type
