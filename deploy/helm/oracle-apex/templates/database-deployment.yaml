@@ -1,0 +1,113 @@
+{{- if .Values.database.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "oracle-apex.fullname" . }}-database
+  labels:
+    {{- include "oracle-apex.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+spec:
+  serviceName: {{ include "oracle-apex.fullname" . }}-database
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "oracle-apex.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: database
+  template:
+    metadata:
+      labels:
+        {{- include "oracle-apex.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: database
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: database
+          image: "{{ .Values.database.image.repository }}:{{ .Values.database.image.tag }}"
+          imagePullPolicy: {{ .Values.database.image.pullPolicy }}
+          env:
+            - name: ORACLE_SID
+              value: {{ .Values.database.sid | quote }}
+            - name: ORACLE_PDB
+              value: {{ .Values.database.service | quote }}
+            - name: ORACLE_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "oracle-apex.secretName" . }}
+                  key: oracle-pwd
+          ports:
+            - name: oracle
+              containerPort: 1521
+              protocol: TCP
+            - name: em-express
+              containerPort: 5500
+              protocol: TCP
+          livenessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - echo "SELECT 1 FROM DUAL;" | sqlplus -s / as sysdba | grep -q '1'
+            initialDelaySeconds: 120
+            periodSeconds: 30
+            timeoutSeconds: 10
+          readinessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - echo "SELECT 1 FROM DUAL;" | sqlplus -s / as sysdba | grep -q '1'
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.database.resources | nindent 12 }}
+          volumeMounts:
+            - name: oracle-data
+              mountPath: /opt/oracle/oradata
+            {{- if .Values.database.backup.enabled }}
+            - name: oracle-backup
+              mountPath: /opt/oracle/backup
+            {{- end }}
+      {{- with .Values.database.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.database.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.database.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: oracle-data
+      spec:
+        accessModes:
+          {{- toYaml .Values.database.persistence.accessModes | nindent 10 }}
+        {{- if .Values.database.persistence.storageClass }}
+        storageClassName: {{ .Values.database.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.database.persistence.size | quote }}
+    {{- if .Values.database.backup.enabled }}
+    - metadata:
+        name: oracle-backup
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- if .Values.database.backup.storageClass }}
+        storageClassName: {{ .Values.database.backup.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.database.backup.size | quote }}
+    {{- end }}
+{{- end }}

@@ -222,17 +222,14 @@ show_summary() {
             echo "To start ORDS (Tomcat):"
             echo "  start-tomcat"
             echo ""
-            echo "APEX URLs:"
-            echo "  HTTP:  http://localhost:8080/ords/apex"
+            echo "APEX URL:"
             echo "  HTTPS: https://localhost:9443/ords/apex"
             ;;
         standalone|*)
             echo "To start ORDS (Standalone):"
             echo "  start-apex"
-            echo "  start-ords-https  (for HTTPS)"
             echo ""
-            echo "APEX URLs:"
-            echo "  HTTP:  http://localhost:8080/ords/apex"
+            echo "APEX URL:"
             echo "  HTTPS: https://localhost:9443/ords/apex"
             ;;
     esac

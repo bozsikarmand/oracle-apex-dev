@@ -26,7 +26,8 @@
 #   oracle_apex_admin_email         - APEX admin email
 #   oracle_apex_email               - Default APEX email
 #   oracle_dev_username             - Developer username (default: DEV)
-#   oracle_workspace_name           - Workspace name (default: DEV_WORKSPACE)
+#   oracle_apex_dev_email           - Developer email address
+#   oracle_workspace_name           - Workspace name (default: CENTRAL)
 ################################################################################
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -113,10 +114,12 @@ build_bws_command() {
 ################################################################################
 get_secret_by_key() {
     local secret_key="$1"
-    local bws_cmd=$(build_bws_command)
+    local bws_cmd
+    bws_cmd=$(build_bws_command)
 
     # List secrets and find by key
-    local secret_json=$($bws_cmd secret list 2>/dev/null | jq -r ".[] | select(.key == \"$secret_key\")")
+    local secret_json
+    secret_json=$($bws_cmd secret list 2>/dev/null | jq -r ".[] | select(.key == \"$secret_key\")")
 
     if [ -z "$secret_json" ]; then
         echo ""
@@ -133,9 +136,11 @@ get_secret_by_key() {
 get_optional_secret() {
     local secret_key="$1"
     local fallback_value="$2"
+    # shellcheck disable=SC2034
     local description="$3"
 
-    local value=$(get_secret_by_key "$secret_key")
+    local value
+    value=$(get_secret_by_key "$secret_key")
     if [ -n "$value" ]; then
         echo -e "${GREEN}[OK]${NC} $secret_key"
         echo "$value"
@@ -149,7 +154,8 @@ get_optional_secret() {
 # List all secrets in project
 ################################################################################
 list_secrets() {
-    local bws_cmd=$(build_bws_command)
+    local bws_cmd
+    bws_cmd=$(build_bws_command)
 
     echo -e "${BLUE}Secrets in project $BWS_PROJECT_ID:${NC}"
     echo ""
@@ -181,14 +187,23 @@ show_secrets_schema() {
     echo "  oracle_apex_admin_email         APEX admin email address"
     echo "  oracle_apex_email               Default APEX email"
     echo "  oracle_dev_username             Developer username (default: DEV)"
-    echo "  oracle_workspace_name           Workspace name (default: DEV_WORKSPACE)"
+    echo "  oracle_workspace_name           Workspace name (default: CENTRAL)"
     echo ""
     echo -e "${CYAN}PASSWORD REQUIREMENTS:${NC}"
-    echo "  Length: 12-128 characters"
-    echo "  Required: uppercase, lowercase, number, special char"
-    echo "  Allowed special: ! # \$ % ^ * ( ) _ + = - ."
-    echo "  FORBIDDEN: & < > \" ' \` \\ / | ; : , ? [ ] { } ~ @"
-    echo "  NOTE: @ is forbidden (breaks Oracle connection strings)"
+    echo "  Length:    12-30 characters (ORDS max 30)"
+    echo "  Required:  uppercase, lowercase, number, special char"
+    echo ""
+    echo -e "${GREEN}  SAFE special characters:${NC}"
+    echo "    _  (underscore)    -  (hyphen)      .  (period)"
+    echo "    #  (hash)*         !  (exclamation) +  (plus)"
+    echo "    =  (equals)"
+    echo "    * # requires quoting in .env: ENV_VAR=\"value#hash\""
+    echo ""
+    echo -e "${RED}  FORBIDDEN characters (cause issues in shell/Docker/JDBC/XML):${NC}"
+    echo "    \$  @  /  \\  '  \"  \`  (  )  {  }  [  ]"
+    echo "    <  >  &  |  ;  *  ?  %  ^  ~  ,  :  space"
+    echo ""
+    echo "  See: docs/PASSWORD_REQUIREMENTS.md for full documentation"
     echo ""
 }
 
@@ -199,9 +214,16 @@ show_create_commands() {
     echo ""
     echo -e "${BLUE}Commands to create secrets in Bitwarden:${NC}"
     echo ""
-    echo "# Required secrets"
-    echo "bws secret create oracle_db_password 'YourDbPass123!' \$BWS_PROJECT_ID"
-    echo "bws secret create oracle_apex_admin_password 'YourApexPass456!' \$BWS_PROJECT_ID"
+    echo -e "${YELLOW}IMPORTANT: Use ONLY safe special characters: _ - . # ! + =${NC}"
+    echo -e "${YELLOW}NOTE: # requires quoting in .env files${NC}"
+    echo -e "${YELLOW}AVOID: \$ @ / \\ ' \" \` ( ) { } [ ] < > & | ; * ? % ^ ~ , : space${NC}"
+    echo ""
+    echo "# Generate compliant passwords:"
+    echo "validate-password --generate 20"
+    echo ""
+    echo "# Required secrets (example passwords - generate your own!)"
+    echo "bws secret create oracle_db_password 'SecureDb123#Pass_' \$BWS_PROJECT_ID"
+    echo "bws secret create oracle_apex_admin_password 'ApexAdmin456.Key!' \$BWS_PROJECT_ID"
     echo ""
     echo "# Optional - emails"
     echo "bws secret create oracle_apex_admin_email 'admin@example.com' \$BWS_PROJECT_ID"
@@ -209,13 +231,13 @@ show_create_commands() {
     echo ""
     echo "# Optional - dev workspace"
     echo "bws secret create oracle_dev_username 'DEV' \$BWS_PROJECT_ID"
-    echo "bws secret create oracle_workspace_name 'DEV_WORKSPACE' \$BWS_PROJECT_ID"
-    echo "bws secret create oracle_dev_password 'YourDevPass789!' \$BWS_PROJECT_ID"
+    echo "bws secret create oracle_workspace_name 'CENTRAL' \$BWS_PROJECT_ID"
+    echo "bws secret create oracle_dev_password 'DevUser789#Safe_' \$BWS_PROJECT_ID"
     echo ""
     echo "# Optional - separate passwords (if different from main passwords)"
-    echo "bws secret create oracle_workspace_password 'WorkspacePass!' \$BWS_PROJECT_ID"
-    echo "bws secret create oracle_lib_password 'LibPass!' \$BWS_PROJECT_ID"
-    echo "bws secret create oracle_lib_log_password 'LibLogPass!' \$BWS_PROJECT_ID"
+    echo "bws secret create oracle_workspace_password 'Workspace.Pass123#' \$BWS_PROJECT_ID"
+    echo "bws secret create oracle_lib_password 'LibSchema_Pass456!' \$BWS_PROJECT_ID"
+    echo "bws secret create oracle_lib_log_password 'LibLog-Pass789#' \$BWS_PROJECT_ID"
     echo ""
 }
 
@@ -248,7 +270,8 @@ load_bitwarden_secrets() {
     echo -e "${CYAN}Loading required secrets...${NC}"
 
     # Database password (REQUIRED)
-    local db_password=$(get_secret_by_key "oracle_db_password")
+    local db_password
+    db_password=$(get_secret_by_key "oracle_db_password")
     if [ -z "$db_password" ]; then
         echo -e "${RED}[ERROR]${NC} Required secret 'oracle_db_password' not found"
         show_create_commands
@@ -258,7 +281,8 @@ load_bitwarden_secrets() {
     echo -e "${GREEN}[OK]${NC} oracle_db_password"
 
     # APEX admin password (REQUIRED)
-    local apex_password=$(get_secret_by_key "oracle_apex_admin_password")
+    local apex_password
+    apex_password=$(get_secret_by_key "oracle_apex_admin_password")
     if [ -z "$apex_password" ]; then
         echo -e "${RED}[ERROR]${NC} Required secret 'oracle_apex_admin_password' not found"
         show_create_commands
@@ -285,7 +309,8 @@ load_bitwarden_secrets() {
     echo -e "${CYAN}Loading optional passwords...${NC}"
 
     # APEX service user passwords (fallback to apex_admin_password)
-    local apex_public_user_pw=$(get_secret_by_key "oracle_apex_public_user_password")
+    local apex_public_user_pw
+    apex_public_user_pw=$(get_secret_by_key "oracle_apex_public_user_password")
     if [ -n "$apex_public_user_pw" ]; then
         export BAW_APEX_PUBLIC_USER_PASSWORD="$apex_public_user_pw"
         echo -e "${GREEN}[OK]${NC} oracle_apex_public_user_password"
@@ -294,7 +319,8 @@ load_bitwarden_secrets() {
         echo -e "${YELLOW}[--]${NC} oracle_apex_public_user_password (using apex_admin_password)"
     fi
 
-    local apex_listener_pw=$(get_secret_by_key "oracle_apex_listener_password")
+    local apex_listener_pw
+    apex_listener_pw=$(get_secret_by_key "oracle_apex_listener_password")
     if [ -n "$apex_listener_pw" ]; then
         export BAW_APEX_LISTENER_PASSWORD="$apex_listener_pw"
         echo -e "${GREEN}[OK]${NC} oracle_apex_listener_password"
@@ -303,7 +329,8 @@ load_bitwarden_secrets() {
         echo -e "${YELLOW}[--]${NC} oracle_apex_listener_password (using apex_admin_password)"
     fi
 
-    local apex_rest_pw=$(get_secret_by_key "oracle_apex_rest_public_user_password")
+    local apex_rest_pw
+    apex_rest_pw=$(get_secret_by_key "oracle_apex_rest_public_user_password")
     if [ -n "$apex_rest_pw" ]; then
         export BAW_APEX_REST_PUBLIC_USER_PASSWORD="$apex_rest_pw"
         echo -e "${GREEN}[OK]${NC} oracle_apex_rest_public_user_password"
@@ -313,7 +340,8 @@ load_bitwarden_secrets() {
     fi
 
     # Developer/workspace passwords (fallback to db_password)
-    local dev_pw=$(get_secret_by_key "oracle_dev_password")
+    local dev_pw
+    dev_pw=$(get_secret_by_key "oracle_dev_password")
     if [ -n "$dev_pw" ]; then
         export BAW_DEV_PASSWORD="$dev_pw"
         echo -e "${GREEN}[OK]${NC} oracle_dev_password"
@@ -322,7 +350,8 @@ load_bitwarden_secrets() {
         echo -e "${YELLOW}[--]${NC} oracle_dev_password (using db_password)"
     fi
 
-    local workspace_pw=$(get_secret_by_key "oracle_workspace_password")
+    local workspace_pw
+    workspace_pw=$(get_secret_by_key "oracle_workspace_password")
     if [ -n "$workspace_pw" ]; then
         export BAW_WORKSPACE_PASSWORD="$workspace_pw"
         echo -e "${GREEN}[OK]${NC} oracle_workspace_password"
@@ -331,7 +360,8 @@ load_bitwarden_secrets() {
         echo -e "${YELLOW}[--]${NC} oracle_workspace_password (using db_password)"
     fi
 
-    local lib_pw=$(get_secret_by_key "oracle_lib_password")
+    local lib_pw
+    lib_pw=$(get_secret_by_key "oracle_lib_password")
     if [ -n "$lib_pw" ]; then
         export BAW_LIB_PASSWORD="$lib_pw"
         echo -e "${GREEN}[OK]${NC} oracle_lib_password"
@@ -340,7 +370,8 @@ load_bitwarden_secrets() {
         echo -e "${YELLOW}[--]${NC} oracle_lib_password (using db_password)"
     fi
 
-    local lib_log_pw=$(get_secret_by_key "oracle_lib_log_password")
+    local lib_log_pw
+    lib_log_pw=$(get_secret_by_key "oracle_lib_log_password")
     if [ -n "$lib_log_pw" ]; then
         export BAW_LIB_LOG_PASSWORD="$lib_log_pw"
         echo -e "${GREEN}[OK]${NC} oracle_lib_log_password"
@@ -356,7 +387,8 @@ load_bitwarden_secrets() {
     echo -e "${CYAN}Loading optional configuration...${NC}"
 
     # Email addresses
-    local admin_email=$(get_secret_by_key "oracle_apex_admin_email")
+    local admin_email
+    admin_email=$(get_secret_by_key "oracle_apex_admin_email")
     if [ -n "$admin_email" ]; then
         export BAW_APEX_ADMIN_EMAIL="$admin_email"
         echo -e "${GREEN}[OK]${NC} oracle_apex_admin_email: $admin_email"
@@ -364,7 +396,8 @@ load_bitwarden_secrets() {
         echo -e "${YELLOW}[--]${NC} oracle_apex_admin_email (not set)"
     fi
 
-    local apex_email=$(get_secret_by_key "oracle_apex_email")
+    local apex_email
+    apex_email=$(get_secret_by_key "oracle_apex_email")
     if [ -n "$apex_email" ]; then
         export BAW_APEX_EMAIL="$apex_email"
         echo -e "${GREEN}[OK]${NC} oracle_apex_email: $apex_email"
@@ -373,7 +406,8 @@ load_bitwarden_secrets() {
     fi
 
     # Developer configuration
-    local dev_username=$(get_secret_by_key "oracle_dev_username")
+    local dev_username
+    dev_username=$(get_secret_by_key "oracle_dev_username")
     if [ -n "$dev_username" ]; then
         export BAW_DEV_USERNAME="$dev_username"
         echo -e "${GREEN}[OK]${NC} oracle_dev_username: $dev_username"
@@ -381,12 +415,24 @@ load_bitwarden_secrets() {
         echo -e "${YELLOW}[--]${NC} oracle_dev_username (default: DEV)"
     fi
 
-    local workspace_name=$(get_secret_by_key "oracle_workspace_name")
+    local dev_email
+    dev_email=$(get_secret_by_key "oracle_apex_dev_email")
+    if [ -n "$dev_email" ]; then
+        export BAW_DEV_EMAIL="$dev_email"
+        echo -e "${GREEN}[OK]${NC} oracle_apex_dev_email: $dev_email"
+    else
+        echo -e "${YELLOW}[--]${NC} oracle_apex_dev_email (not set)"
+    fi
+
+    local workspace_name
+    workspace_name=$(get_secret_by_key "oracle_workspace_name")
     if [ -n "$workspace_name" ]; then
         export BAW_WORKSPACE_NAME="$workspace_name"
+        export BAW_WORKSPACE_SCHEMA="$workspace_name"
+        export BAW_DEV_WORKSPACE="$workspace_name"
         echo -e "${GREEN}[OK]${NC} oracle_workspace_name: $workspace_name"
     else
-        echo -e "${YELLOW}[--]${NC} oracle_workspace_name (default: DEV_WORKSPACE)"
+        echo -e "${YELLOW}[--]${NC} oracle_workspace_name (default: CENTRAL)"
     fi
 
     #---------------------------------------------------------------------------
@@ -412,7 +458,8 @@ test_connection() {
         return 1
     fi
 
-    local bws_cmd=$(build_bws_command)
+    local bws_cmd
+    bws_cmd=$(build_bws_command)
 
     if $bws_cmd secret list &> /dev/null; then
         echo -e "${GREEN}[OK]${NC} Connection successful"

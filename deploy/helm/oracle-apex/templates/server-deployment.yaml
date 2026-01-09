@@ -1,0 +1,137 @@
+{{- if .Values.server.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "oracle-apex.fullname" . }}-server
+  labels:
+    {{- include "oracle-apex.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  {{- if not .Values.server.autoscaling.enabled }}
+  replicas: {{ .Values.server.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "oracle-apex.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        {{- include "oracle-apex.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: server
+          image: "{{ .Values.server.image.repository }}:{{ .Values.server.image.tag }}"
+          imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          env:
+            - name: DATABASE_HOST
+              value: {{ include "oracle-apex.databaseServiceName" . }}
+            - name: DATABASE_PORT
+              value: "1521"
+            - name: DATABASE_SID
+              value: {{ .Values.database.sid | quote }}
+            - name: DATABASE_SERVICE
+              value: {{ .Values.database.service | quote }}
+            - name: ORDS_DEPLOYMENT_MODE
+              value: {{ .Values.server.ordsMode | quote }}
+            - name: SSL_TYPE
+              value: {{ .Values.ssl.type | quote }}
+            - name: ORACLE_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "oracle-apex.secretName" . }}
+                  key: oracle-pwd
+            - name: APEX_ADMIN_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "oracle-apex.secretName" . }}
+                  key: apex-admin-pwd
+            - name: ORDS_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "oracle-apex.secretName" . }}
+                  key: ords-pwd
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: https
+              containerPort: 9443
+              protocol: TCP
+            - name: health
+              containerPort: 3000
+              protocol: TCP
+            - name: metrics
+              containerPort: 3001
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 180
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            {{- if .Values.server.persistence.config.enabled }}
+            - name: ords-config
+              mountPath: /opt/oracle/ords/config
+            {{- end }}
+            {{- if .Values.server.persistence.ssl.enabled }}
+            - name: ssl-certs
+              mountPath: /opt/oracle/ssl
+            {{- end }}
+            {{- if .Values.server.persistence.images.enabled }}
+            - name: apex-images
+              mountPath: /opt/oracle/apex/images
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        {{- if .Values.server.persistence.config.enabled }}
+        - name: ords-config
+          persistentVolumeClaim:
+            claimName: {{ include "oracle-apex.fullname" . }}-ords-config
+        {{- end }}
+        {{- if .Values.server.persistence.ssl.enabled }}
+        - name: ssl-certs
+          persistentVolumeClaim:
+            claimName: {{ include "oracle-apex.fullname" . }}-ssl
+        {{- end }}
+        {{- if .Values.server.persistence.images.enabled }}
+        - name: apex-images
+          persistentVolumeClaim:
+            claimName: {{ include "oracle-apex.fullname" . }}-images
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.server.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

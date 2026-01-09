@@ -1,0 +1,42 @@
+# Development Profile
+# Optimized for fast iteration and debugging
+
+profile: dev
+description: "Development environment - fast builds, debugging enabled"
+
+server:
+  ol_version: "10"
+  java_version: "21"
+  ords_mode: "tomcat"
+
+database:
+  version: "26ai"
+  edition: "free"
+  enable_archivelog: false
+
+ssl:
+  provider: "self-signed"
+
+security:
+  cis_hardening: false
+  audit_logging: false
+
+ha:
+  dataguard:
+    enabled: false
+  rman:
+    enabled: false
+
+resources:
+  database:
+    cpu: "2"
+    memory: "4g"
+  server:
+    cpu: "1"
+    memory: "2g"
+
+# Development-specific settings
+debug:
+  ords_debug: true
+  apex_debug: true
+  verbose_logging: true

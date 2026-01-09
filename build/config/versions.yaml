@@ -1,0 +1,116 @@
+# Oracle APEX Build System - Version Compatibility Matrix
+# Defines supported versions and their compatibility requirements
+
+oracle_linux:
+  "8":
+    supported: true
+    epel_package: "oracle-epel-release-el8"
+    java_versions: ["11", "17"]
+    notes: "Long-term support"
+  "9":
+    supported: true
+    epel_package: "oracle-epel-release-el9"
+    java_versions: ["11", "17", "21"]
+    notes: "Current recommended"
+  "10":
+    supported: true
+    epel_package: "oracle-epel-release-el10"
+    java_versions: ["21"]
+    notes: "Latest, requires Java 21"
+
+database:
+  "19c":
+    supported: true
+    compatible_ol: ["7", "8"]
+    image_tag: "19.3.0.0"
+    registry: "container-registry.oracle.com/database"
+    editions: ["enterprise", "standard", "xe"]
+    notes: "Long-term support until 2027"
+
+  "21c":
+    supported: true
+    compatible_ol: ["7", "8"]
+    image_tag: "21.3.0.0"
+    registry: "container-registry.oracle.com/database"
+    editions: ["enterprise", "xe"]
+    notes: "Innovation release"
+
+  "23ai":
+    supported: true
+    compatible_ol: ["8", "9"]
+    image_tag: "23.6.0"
+    registry: "container-registry.oracle.com/database"
+    editions: ["free", "enterprise"]
+    notes: "AI features, current recommended"
+
+  "26ai":
+    supported: true
+    compatible_ol: ["8", "9", "10"]
+    image_tag: "26.2.0"
+    registry: "container-registry.oracle.com/database"
+    editions: ["free", "enterprise"]
+    java_required: "21"
+    notes: "Latest with enhanced AI features"
+
+editions:
+  free:
+    description: "Free Edition - no license required"
+    max_cpu: 2
+    max_memory: "2GB"
+    max_storage: "12GB"
+    dataguard: false
+    rman: true
+
+  enterprise:
+    description: "Enterprise Edition - requires license"
+    max_cpu: unlimited
+    max_memory: unlimited
+    max_storage: unlimited
+    dataguard: true
+    rman: true
+
+  xe:
+    description: "Express Edition - free, limited"
+    max_cpu: 2
+    max_memory: "2GB"
+    max_storage: "12GB"
+    dataguard: false
+    rman: true
+
+apex:
+  current_version: "24.2"
+  download_url: "https://download.oracle.com/otn_software/apex"
+
+ords:
+  current_version: "25.4"
+  download_url: "https://download.oracle.com/otn_software/java/ords"
+  modes:
+    standalone:
+      description: "ORDS standalone mode (built-in Jetty)"
+      java_required: "17"
+      recommended_for: ["development", "small-production"]
+    tomcat:
+      description: "ORDS deployed in Apache Tomcat"
+      java_required: "17"
+      recommended_for: ["production", "high-availability"]
+
+ssl:
+  self-signed:
+    description: "Self-signed certificate for development"
+    production_ready: false
+
+  acme:
+    description: "Let's Encrypt / ACME automatic certificates"
+    production_ready: true
+    requires:
+      - domain
+      - email
+      - port_80_access
+
+  custom-ca:
+    description: "Custom Certificate Authority"
+    production_ready: true
+    requires:
+      - ca_cert
+      - server_cert
+      - server_key

@@ -10,6 +10,7 @@
 
 set -e
 
+# shellcheck disable=SC2034
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # Colors
@@ -45,7 +46,8 @@ echo ""
 # Detect architecture
 ################################################################################
 detect_architecture() {
-    local arch=$(uname -m)
+    local arch
+    arch=$(uname -m)
 
     case "$arch" in
         x86_64|amd64)
@@ -67,9 +69,10 @@ detect_architecture() {
 ################################################################################
 check_existing() {
     if command -v bws &> /dev/null; then
-        local version=$(bws --version 2>/dev/null || echo "unknown")
+        local version
+        version=$(bws --version 2>/dev/null || echo "unknown")
         log_warn "bws is already installed: $version"
-        read -p "Reinstall? [y/N]: " confirm
+        read -r -p "Reinstall? [y/N]: " confirm
         if [[ ! "$confirm" =~ ^[Yy]$ ]]; then
             log_info "Installation cancelled"
             exit 0
@@ -81,8 +84,10 @@ check_existing() {
 # Download and install bws
 ################################################################################
 install_bws() {
-    local arch=$(detect_architecture) || exit 1
-    local temp_dir=$(mktemp -d)
+    local arch
+    arch=$(detect_architecture) || exit 1
+    local temp_dir
+    temp_dir=$(mktemp -d)
     local zip_file="${temp_dir}/bws.zip"
 
     log_info "Detected architecture: $arch"
@@ -116,7 +121,8 @@ install_bws() {
     fi
 
     # Find bws binary
-    local bws_binary=$(find "$temp_dir" -name "bws" -type f | head -1)
+    local bws_binary
+    bws_binary=$(find "$temp_dir" -name "bws" -type f | head -1)
     if [ -z "$bws_binary" ]; then
         log_error "bws binary not found in archive"
         rm -rf "$temp_dir"
@@ -151,7 +157,8 @@ verify_installation() {
         return 1
     fi
 
-    local version=$(bws --version)
+    local version
+    version=$(bws --version)
     log_success "Installed version: $version"
 }
 

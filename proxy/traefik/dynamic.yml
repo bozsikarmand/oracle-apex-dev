@@ -1,0 +1,119 @@
+# Traefik Dynamic Configuration for Oracle APEX
+#
+# HTTPS-only configuration - no HTTP listeners
+# This file defines routers, services, and middlewares.
+# Changes are automatically picked up (no restart needed).
+
+http:
+  # Routers
+  routers:
+    # Main APEX/ORDS router
+    apex:
+      rule: "Host(`localhost`) && (PathPrefix(`/ords`) || PathPrefix(`/i`))"
+      entryPoints:
+        - websecure
+      service: apex-ords
+      tls: {}
+      middlewares:
+        - secure-headers
+
+    # Root redirect to APEX
+    apex-root:
+      rule: "Host(`localhost`) && Path(`/`)"
+      entryPoints:
+        - websecure
+      service: apex-ords
+      tls: {}
+      middlewares:
+        - redirect-to-apex
+
+    # Alternative domain: apex.localhost
+    apex-alt:
+      rule: "Host(`apex.localhost`)"
+      entryPoints:
+        - websecure
+      service: apex-ords
+      tls: {}
+      middlewares:
+        - secure-headers
+        - redirect-root-to-apex
+
+    # Health endpoint
+    health:
+      rule: "Host(`localhost`) && Path(`/health`)"
+      entryPoints:
+        - websecure
+      service: apex-health
+      tls: {}
+
+    # Traefik Dashboard (HTTPS, localhost only - no auth needed for local dev)
+    dashboard:
+      rule: "Host(`localhost`) && (PathPrefix(`/api`) || PathPrefix(`/dashboard`))"
+      entryPoints:
+        - traefik
+      service: api@internal
+      tls: {}
+
+  # Services
+  services:
+    # APEX/ORDS Backend
+    apex-ords:
+      loadBalancer:
+        servers:
+          - url: "https://apex-oracle-server:9443"
+        passHostHeader: true
+        serversTransport: insecure-transport
+
+    # Health Server Backend
+    apex-health:
+      loadBalancer:
+        servers:
+          - url: "https://apex-oracle-server:3000"
+        serversTransport: insecure-transport
+
+  # Middlewares
+  middlewares:
+    # Security headers
+    secure-headers:
+      headers:
+        frameDeny: true
+        browserXssFilter: true
+        contentTypeNosniff: true
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+
+    # Redirect / to /ords/apex
+    redirect-to-apex:
+      redirectRegex:
+        regex: "^https://([^/]+)/?$"
+        replacement: "https://${1}/ords/apex"
+        permanent: true
+
+    # Redirect root to /ords/apex (for apex.localhost)
+    redirect-root-to-apex:
+      redirectRegex:
+        regex: "^https://([^/]+)/$"
+        replacement: "https://${1}/ords/apex"
+        permanent: false
+
+  # Server Transports
+  serversTransports:
+    # Allow self-signed certificates from backend
+    insecure-transport:
+      insecureSkipVerify: true
+
+# TLS Configuration
+tls:
+  # Load mkcert trusted certificates
+  certificates:
+    - certFile: /etc/traefik/certs/localhost.pem
+      keyFile: /etc/traefik/certs/localhost-key.pem
+
+  options:
+    default:
+      minVersion: VersionTLS12
+      cipherSuites:
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256

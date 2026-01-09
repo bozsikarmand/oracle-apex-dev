@@ -16,6 +16,7 @@ SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
 
 # Source utilities from the actual script location
+# shellcheck disable=SC1091
 source "$SCRIPT_DIR/../backbone/utils/banner.sh"
 
 # Colors for output
@@ -23,7 +24,9 @@ RED='\033[0;91m'
 GREEN='\033[0;92m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
+# shellcheck disable=SC2034
 CYAN='\033[1;36m'      # Bright Cyan for labels
+# shellcheck disable=SC2034
 WHITE='\033[1;97m'     # Bright White for values
 NC='\033[0m' # No Color
 
@@ -74,6 +77,28 @@ if [[ -z "$BAW_DB_HOST" || -z "$BAW_DB_PORT" || -z "$BAW_DB_SERVICE" || -z "$BAW
   exit 1
 fi
 
+# URL encode password for connection string
+escape_url_password() {
+    local password="$1"
+    local escaped=""
+    local i char
+    for ((i=0; i<${#password}; i++)); do
+        char="${password:i:1}"
+        case "$char" in
+            '%') escaped+="%25" ;; '@') escaped+="%40" ;; '/') escaped+="%2F" ;;
+            '?') escaped+="%3F" ;; '#') escaped+="%23" ;; '&') escaped+="%26" ;;
+            '=') escaped+="%3D" ;; '+') escaped+="%2B" ;; ' ') escaped+="%20" ;;
+            '(') escaped+="%28" ;; ')') escaped+="%29" ;; '*') escaped+="%2A" ;;
+            '!') escaped+="%21" ;; '^') escaped+="%5E" ;; '$') escaped+="%24" ;;
+            "'") escaped+="%27" ;; '"') escaped+="%22" ;; '`') escaped+="%60" ;;
+            '\') escaped+="%5C" ;; '<') escaped+="%3C" ;; '>') escaped+="%3E" ;;
+            *) escaped+="$char" ;;
+        esac
+    done
+    echo "$escaped"
+}
+CONN_DB_PASS=$(escape_url_password "$BAW_DB_PASS")
+
 # Check if SQL*Plus (or fallback) is available
 if [[ "$SQLPLUS_AVAILABLE" != true ]]; then
     echo -e "${RED}✗ Error: SQL*Plus is not available on this system${NC}"
@@ -88,7 +113,7 @@ echo ""
 
 if [[ "$ARCH" = "x86_64" ]] && [[ -f "/opt/oracle/instantclient/sqlplus" ]]; then
     # Use native SQL*Plus on x86_64
-    /opt/oracle/instantclient/sqlplus "$BAW_DB_USER/$BAW_DB_PASS@$BAW_DB_HOST:$BAW_DB_PORT/$BAW_DB_SERVICE" || {
+    /opt/oracle/instantclient/sqlplus "$BAW_DB_USER/$CONN_DB_PASS@//$BAW_DB_HOST:$BAW_DB_PORT/$BAW_DB_SERVICE" || {
         echo ""
         echo -e "${RED}✗ Connection Failed${NC}"
         echo ""
@@ -103,7 +128,7 @@ if [[ "$ARCH" = "x86_64" ]] && [[ -f "/opt/oracle/instantclient/sqlplus" ]]; the
 else
     # Use SQLcl as fallback on ARM64 or when SQL*Plus is not available
     echo -e "${YELLOW}Using SQLcl as fallback...${NC}"
-    sql "$BAW_DB_USER/$BAW_DB_PASS@$BAW_DB_HOST:$BAW_DB_PORT/$BAW_DB_SERVICE" || {
+    sql "$BAW_DB_USER/$CONN_DB_PASS@//$BAW_DB_HOST:$BAW_DB_PORT/$BAW_DB_SERVICE" || {
         echo ""
         echo -e "${RED}✗ Connection Failed${NC}"
         echo ""

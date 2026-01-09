@@ -2,12 +2,15 @@
 ################################################################################
 # Secret Provider Interface
 # Unified interface for loading secrets from any provider
+#
+# Secrets are stored in Podman secrets for secure container access.
 ################################################################################
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # Source colors
 if [ -f "$SCRIPT_DIR/../backbone/utils/colors.sh" ]; then
+    # shellcheck disable=SC1091
     source "$SCRIPT_DIR/../backbone/utils/colors.sh"
 else
     RED='\033[0;31m'
@@ -41,19 +44,23 @@ load_secrets() {
 
     case "$provider" in
         manual)
+            # shellcheck disable=SC1091
             source "$SCRIPT_DIR/providers/manual.sh"
             load_manual_secrets
             ;;
         bitwarden|vaultwarden)
+            # shellcheck disable=SC1091
             source "$SCRIPT_DIR/providers/bitwarden.sh"
             load_bitwarden_secrets
             ;;
         infisical|infisical-selfhosted)
+            # shellcheck disable=SC1091
             source "$SCRIPT_DIR/providers/infisical.sh"
             load_infisical_secrets
             ;;
         env)
             # Just validate the existing environment variables
+            # shellcheck disable=SC1091
             source "$SCRIPT_DIR/validate-password.sh"
             if validate_all_passwords "$BAW_DB_PASSWORD" "$BAW_APEX_ADMIN_PASSWORD"; then
                 echo -e "${GREEN}[OK]${NC} Environment variables validated"
@@ -90,29 +97,115 @@ validate_secrets() {
     fi
 
     # Validate password strength
+    # shellcheck disable=SC1091
     source "$SCRIPT_DIR/validate-password.sh"
     validate_all_passwords "$BAW_DB_PASSWORD" "$BAW_APEX_ADMIN_PASSWORD"
 }
 
 ################################################################################
-# Export secrets to a temporary file (for container injection)
+# Podman Secrets Configuration
 ################################################################################
-export_secrets_to_file() {
-    local output_file="${1:-/tmp/.secrets.env}"
+SECRET_PREFIX="apex-dev"
 
-    # Create file with restricted permissions
-    touch "$output_file"
-    chmod 600 "$output_file"
+################################################################################
+# Create a podman secret
+# Usage: create_podman_secret "secret_name" "value"
+################################################################################
+create_podman_secret() {
+    local name="${SECRET_PREFIX}_$1"
+    local value="$2"
 
-    # Write secrets
-    cat > "$output_file" << EOF
-# Auto-generated secrets file - DO NOT COMMIT
-# Generated at: $(date -Iseconds)
-BAW_DB_PASSWORD='$BAW_DB_PASSWORD'
-BAW_APEX_ADMIN_PASSWORD='$BAW_APEX_ADMIN_PASSWORD'
-EOF
+    if [ -z "$value" ]; then
+        echo -e "${YELLOW}[WARN]${NC} Empty value for secret $name, skipping"
+        return 1
+    fi
 
-    echo -e "${GREEN}[OK]${NC} Secrets exported to $output_file"
+    # Remove existing secret if it exists
+    podman secret rm "$name" 2>/dev/null || true
+
+    # Create new secret
+    if echo -n "$value" | podman secret create "$name" - >/dev/null 2>&1; then
+        echo -e "${GREEN}[OK]${NC} Created secret: $name"
+        return 0
+    else
+        echo -e "${RED}[ERROR]${NC} Failed to create secret: $name"
+        return 1
+    fi
+}
+
+################################################################################
+# Export secrets to Podman secrets (replaces export_secrets_to_file)
+################################################################################
+export_secrets_to_podman() {
+    echo -e "${BLUE}Creating Podman secrets...${NC}"
+
+    local failed=0
+
+    create_podman_secret "db_password" "$BAW_DB_PASSWORD" || ((failed++))
+    create_podman_secret "apex_admin_password" "$BAW_APEX_ADMIN_PASSWORD" || ((failed++))
+    create_podman_secret "apex_public_user_password" "${BAW_APEX_PUBLIC_USER_PASSWORD:-$BAW_APEX_ADMIN_PASSWORD}" || ((failed++))
+    create_podman_secret "apex_listener_password" "${BAW_APEX_LISTENER_PASSWORD:-$BAW_APEX_ADMIN_PASSWORD}" || ((failed++))
+    create_podman_secret "apex_rest_public_user_password" "${BAW_APEX_REST_PUBLIC_USER_PASSWORD:-$BAW_APEX_ADMIN_PASSWORD}" || ((failed++))
+    create_podman_secret "dev_password" "${BAW_DEV_PASSWORD:-$BAW_DB_PASSWORD}" || ((failed++))
+    create_podman_secret "workspace_password" "${BAW_WORKSPACE_PASSWORD:-$BAW_DB_PASSWORD}" || ((failed++))
+    create_podman_secret "lib_password" "${BAW_LIB_PASSWORD:-$BAW_DB_PASSWORD}" || ((failed++))
+    create_podman_secret "lib_log_password" "${BAW_LIB_LOG_PASSWORD:-$BAW_DB_PASSWORD}" || ((failed++))
+
+    if [ $failed -eq 0 ]; then
+        echo -e "${GREEN}[OK]${NC} All Podman secrets created successfully"
+    else
+        echo -e "${YELLOW}[WARN]${NC} Some secrets failed to create ($failed failures)"
+    fi
+
+    return $failed
+}
+
+################################################################################
+# Load secrets from Podman secrets (inside container)
+################################################################################
+load_secrets_from_podman() {
+    local secret_path="/run/secrets"
+
+    if [ ! -d "$secret_path" ]; then
+        echo -e "${RED}[ERROR]${NC} Secrets directory not found: $secret_path"
+        return 1
+    fi
+
+    # Load each secret if file exists
+    [ -f "${secret_path}/${SECRET_PREFIX}_db_password" ] && export BAW_DB_PASSWORD=$(cat "${secret_path}/${SECRET_PREFIX}_db_password")
+    [ -f "${secret_path}/${SECRET_PREFIX}_apex_admin_password" ] && export BAW_APEX_ADMIN_PASSWORD=$(cat "${secret_path}/${SECRET_PREFIX}_apex_admin_password")
+    [ -f "${secret_path}/${SECRET_PREFIX}_apex_public_user_password" ] && export BAW_APEX_PUBLIC_USER_PASSWORD=$(cat "${secret_path}/${SECRET_PREFIX}_apex_public_user_password")
+    [ -f "${secret_path}/${SECRET_PREFIX}_apex_listener_password" ] && export BAW_APEX_LISTENER_PASSWORD=$(cat "${secret_path}/${SECRET_PREFIX}_apex_listener_password")
+    [ -f "${secret_path}/${SECRET_PREFIX}_apex_rest_public_user_password" ] && export BAW_APEX_REST_PUBLIC_USER_PASSWORD=$(cat "${secret_path}/${SECRET_PREFIX}_apex_rest_public_user_password")
+    [ -f "${secret_path}/${SECRET_PREFIX}_dev_password" ] && export BAW_DEV_PASSWORD=$(cat "${secret_path}/${SECRET_PREFIX}_dev_password")
+    [ -f "${secret_path}/${SECRET_PREFIX}_workspace_password" ] && export BAW_WORKSPACE_PASSWORD=$(cat "${secret_path}/${SECRET_PREFIX}_workspace_password")
+    [ -f "${secret_path}/${SECRET_PREFIX}_lib_password" ] && export BAW_LIB_PASSWORD=$(cat "${secret_path}/${SECRET_PREFIX}_lib_password")
+    [ -f "${secret_path}/${SECRET_PREFIX}_lib_log_password" ] && export BAW_LIB_LOG_PASSWORD=$(cat "${secret_path}/${SECRET_PREFIX}_lib_log_password")
+
+    echo -e "${GREEN}[OK]${NC} Secrets loaded from Podman secrets"
+}
+
+################################################################################
+# List all project secrets
+################################################################################
+list_podman_secrets() {
+    echo -e "${BLUE}Project secrets (prefix: ${SECRET_PREFIX}_):${NC}"
+    podman secret ls --format "table {{.Name}}\t{{.CreatedAt}}" | grep "^${SECRET_PREFIX}_" || echo "  No secrets found"
+}
+
+################################################################################
+# Delete all project secrets
+################################################################################
+delete_podman_secrets() {
+    echo -e "${BLUE}Deleting project secrets...${NC}"
+    local secrets
+    secrets=$(podman secret ls --format "{{.Name}}" | grep "^${SECRET_PREFIX}_" || true)
+    if [ -n "$secrets" ]; then
+        echo "$secrets" | xargs -r podman secret rm 2>/dev/null || true
+        echo -e "${GREEN}[OK]${NC} Deleted project secrets"
+    else
+        echo "  No secrets to delete"
+    fi
 }
 
 ################################################################################
@@ -197,6 +290,9 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
         --load)
             load_secrets
             ;;
+        --load-podman)
+            load_secrets_from_podman
+            ;;
         --validate)
             validate_secrets
             ;;
@@ -204,7 +300,13 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
             show_provider_status
             ;;
         --export)
-            validate_secrets && export_secrets_to_file "${2:-/tmp/.secrets.env}"
+            validate_secrets && export_secrets_to_podman
+            ;;
+        --list)
+            list_podman_secrets
+            ;;
+        --delete)
+            delete_podman_secrets
             ;;
         --clear)
             clear_secrets
@@ -213,16 +315,21 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
             echo "Secret Provider Interface"
             echo ""
             echo "Usage:"
-            echo "  $0 --load           Load secrets from configured provider"
-            echo "  $0 --validate       Validate current secrets"
-            echo "  $0 --status         Show provider status"
-            echo "  $0 --export [file]  Export secrets to file"
-            echo "  $0 --clear          Clear secrets from environment"
+            echo "  $0 --load              Load secrets from configured provider"
+            echo "  $0 --load-podman       Load secrets from Podman secrets (inside container)"
+            echo "  $0 --validate          Validate current secrets"
+            echo "  $0 --status            Show provider status"
+            echo "  $0 --export            Export secrets to Podman secrets"
+            echo "  $0 --list              List Podman secrets"
+            echo "  $0 --delete            Delete Podman secrets"
+            echo "  $0 --clear             Clear secrets from environment"
             echo ""
             echo "Set SECRETS_PROVIDER to choose provider:"
             echo "  export SECRETS_PROVIDER=manual"
             echo "  export SECRETS_PROVIDER=bitwarden"
             echo "  export SECRETS_PROVIDER=infisical"
+            echo ""
+            echo "Secrets are stored in Podman secrets for secure container access."
             ;;
     esac
 fi

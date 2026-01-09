@@ -7,6 +7,7 @@
 # ============================================
 
 # Source the display function
+# shellcheck disable=SC1091
 source /usr/baw/scripts/backbone/utils/commands.sh
 
 # Execute the display function

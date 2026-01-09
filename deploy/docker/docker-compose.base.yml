@@ -1,0 +1,117 @@
+# Oracle APEX Docker Compose Base Configuration
+#
+# This is the base compose file. Use with environment-specific overrides:
+#   docker-compose -f docker-compose.base.yml -f docker-compose.dev.yml up
+#
+# Or generate a merged file using:
+#   ./build.sh config --profile production --output deploy/docker
+
+services:
+  # Oracle Database
+  database:
+    image: ${ENV_DB_IMAGE:-container-registry.oracle.com/database/free:latest}
+    container_name: apex-oracle-database
+    hostname: oracle-database
+    environment:
+      - ORACLE_SID=${ENV_DB_SID:-FREE}
+      - ORACLE_PDB=${ENV_DB_SERVICE:-FREEPDB1}
+      - ORACLE_PWD_FILE=/run/secrets/oracle_pwd
+      - ENABLE_ARCHIVELOG=${ENV_ENABLE_ARCHIVELOG:-false}
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      - oracle-backup:/opt/oracle/backup
+    ports:
+      - "${ENV_PORT_DATABASE:-1521}:1521"
+      - "${ENV_PORT_EM_EXPRESS:-5500}:5500"
+    secrets:
+      - oracle_pwd
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo 'SELECT 1 FROM DUAL;' | sqlplus -s / as sysdba | grep -q '1'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          cpus: "${ENV_DB_CPU_LIMIT:-2}"
+          memory: ${ENV_DB_MEMORY_LIMIT:-4g}
+    networks:
+      - apex-network
+    restart: unless-stopped
+
+  # APEX/ORDS Server
+  server:
+    build:
+      context: ../..
+      dockerfile: ${ENV_DOCKERFILE:-containers/server/Dockerfile}
+      args:
+        - OL_VERSION=${ENV_OL_VERSION:-9}
+        - JAVA_VERSION=${ENV_JAVA_VERSION:-17}
+        - ORDS_DEPLOYMENT_MODE=${ENV_ORDS_DEPLOYMENT_MODE:-standalone}
+        - INSTALL_APEX=true
+    image: apex-oracle-server:${ENV_OL_VERSION:-9}-java${ENV_JAVA_VERSION:-17}
+    container_name: apex-oracle-server
+    hostname: apex-server
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      - DATABASE_HOST=oracle-database
+      - DATABASE_PORT=1521
+      - DATABASE_SID=${ENV_DB_SID:-FREE}
+      - DATABASE_SERVICE=${ENV_DB_SERVICE:-FREEPDB1}
+      - ORDS_DEPLOYMENT_MODE=${ENV_ORDS_DEPLOYMENT_MODE:-standalone}
+      - SSL_TYPE=${ENV_SSL_TYPE:-self-signed}
+      - SSL_DOMAIN=${ENV_SSL_DOMAIN:-}
+    volumes:
+      - ords-config:/opt/oracle/ords/config
+      - ssl-certs:/opt/oracle/ssl
+      - apex-images:/opt/oracle/apex/images
+    ports:
+      - "${ENV_PORT_ORDS:-9443}:9443"
+      - "${ENV_PORT_HEALTH:-3000}:3000"
+      - "${ENV_PORT_METRICS:-3001}:3001"
+    secrets:
+      - oracle_pwd
+      - apex_admin_pwd
+      - ords_pwd
+    healthcheck:
+      test: ["CMD", "curl", "-fsk", "https://localhost:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+    deploy:
+      resources:
+        limits:
+          cpus: "${ENV_SERVER_CPU_LIMIT:-1}"
+          memory: ${ENV_SERVER_MEMORY_LIMIT:-2g}
+    networks:
+      - apex-network
+    restart: unless-stopped
+
+volumes:
+  oracle-data:
+    name: apex-oracle-data
+  oracle-backup:
+    name: apex-oracle-backup
+  ords-config:
+    name: apex-ords-config
+  ssl-certs:
+    name: apex-ssl-certs
+  apex-images:
+    name: apex-images
+
+networks:
+  apex-network:
+    name: apex-network
+    driver: bridge
+
+secrets:
+  oracle_pwd:
+    external: true
+  apex_admin_pwd:
+    external: true
+  ords_pwd:
+    external: true

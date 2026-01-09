@@ -10,6 +10,7 @@
 
 set -e
 
+# shellcheck disable=SC2034
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # Colors
@@ -39,7 +40,8 @@ echo ""
 # Detect OS and architecture
 ################################################################################
 detect_os() {
-    local os=$(uname -s | tr '[:upper:]' '[:lower:]')
+    local os
+    os=$(uname -s | tr '[:upper:]' '[:lower:]')
     case "$os" in
         linux)
             echo "linux"
@@ -55,7 +57,8 @@ detect_os() {
 }
 
 detect_architecture() {
-    local arch=$(uname -m)
+    local arch
+    arch=$(uname -m)
     case "$arch" in
         x86_64|amd64)
             echo "amd64"
@@ -75,9 +78,10 @@ detect_architecture() {
 ################################################################################
 check_existing() {
     if command -v infisical &> /dev/null; then
-        local version=$(infisical --version 2>/dev/null || echo "unknown")
+        local version
+        version=$(infisical --version 2>/dev/null || echo "unknown")
         log_warn "Infisical is already installed: $version"
-        read -p "Reinstall? [y/N]: " confirm
+        read -r -p "Reinstall? [y/N]: " confirm
         if [[ ! "$confirm" =~ ^[Yy]$ ]]; then
             log_info "Installation cancelled"
             exit 0
@@ -89,7 +93,8 @@ check_existing() {
 # Install using package manager (preferred method)
 ################################################################################
 install_via_package_manager() {
-    local os=$(detect_os) || return 1
+    local os
+    os=$(detect_os) || return 1
 
     case "$os" in
         linux)
@@ -126,15 +131,19 @@ install_via_package_manager() {
 # Install via direct download (fallback)
 ################################################################################
 install_via_download() {
-    local os=$(detect_os) || return 1
-    local arch=$(detect_architecture) || return 1
-    local temp_dir=$(mktemp -d)
+    local os
+    os=$(detect_os) || return 1
+    local arch
+    arch=$(detect_architecture) || return 1
+    local temp_dir
+    temp_dir=$(mktemp -d)
 
     log_info "Installing via direct download..."
     log_info "OS: $os, Arch: $arch"
 
     # Get latest version
-    local latest_version=$(curl -s https://api.github.com/repos/Infisical/infisical/releases/latest | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
+    local latest_version
+    latest_version=$(curl -s https://api.github.com/repos/Infisical/infisical/releases/latest | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
 
     if [ -z "$latest_version" ]; then
         log_warn "Could not determine latest version, using 0.28.1"
@@ -164,7 +173,8 @@ install_via_download() {
     fi
 
     # Find and install binary
-    local binary=$(find "$temp_dir" -name "infisical" -type f | head -1)
+    local binary
+    binary=$(find "$temp_dir" -name "infisical" -type f | head -1)
     if [ -z "$binary" ]; then
         log_error "infisical binary not found in archive"
         rm -rf "$temp_dir"
@@ -198,7 +208,8 @@ verify_installation() {
         return 1
     fi
 
-    local version=$(infisical --version)
+    local version
+    version=$(infisical --version)
     log_success "Installed version: $version"
 }
 

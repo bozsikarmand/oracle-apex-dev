@@ -8,6 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # Source colors
 if [ -f "$SCRIPT_DIR/../backbone/utils/colors.sh" ]; then
+    # shellcheck disable=SC1091
     source "$SCRIPT_DIR/../backbone/utils/colors.sh"
 else
     RED='\033[0;31m'
@@ -74,7 +75,7 @@ select_secret_provider() {
     echo ""
 
     while true; do
-        read -p "Selection [1-6]: " choice
+        read -r -p "Selection [1-6]: " choice
 
         case $choice in
             1)
@@ -198,14 +199,14 @@ configure_bitwarden() {
         echo -e "${YELLOW}bws CLI not installed. Install it first:${NC}"
         echo "  ./src/scripts/setup/setup-bitwarden.sh"
         echo ""
-        read -p "Press Enter after installing bws CLI..."
+        read -r -p "Press Enter after installing bws CLI..."
     fi
 
-    read -p "BWS Access Token: " -s BWS_ACCESS_TOKEN
+    read -r -p "BWS Access Token: " -s BWS_ACCESS_TOKEN
     echo ""
     export BWS_ACCESS_TOKEN
 
-    read -p "BWS Project ID: " BWS_PROJECT_ID
+    read -r -p "BWS Project ID: " BWS_PROJECT_ID
     export BWS_PROJECT_ID
 
     echo ""
@@ -227,17 +228,17 @@ configure_vaultwarden() {
         echo -e "${YELLOW}bws CLI not installed. Install it first:${NC}"
         echo "  ./src/scripts/setup/setup-bitwarden.sh"
         echo ""
-        read -p "Press Enter after installing bws CLI..."
+        read -r -p "Press Enter after installing bws CLI..."
     fi
 
-    read -p "Vaultwarden URL (e.g., https://vault.example.com): " BWS_API_URL
+    read -r -p "Vaultwarden URL (e.g., https://vault.example.com): " BWS_API_URL
     export BWS_API_URL
 
-    read -p "BWS Access Token: " -s BWS_ACCESS_TOKEN
+    read -r -p "BWS Access Token: " -s BWS_ACCESS_TOKEN
     echo ""
     export BWS_ACCESS_TOKEN
 
-    read -p "BWS Project ID: " BWS_PROJECT_ID
+    read -r -p "BWS Project ID: " BWS_PROJECT_ID
     export BWS_PROJECT_ID
 
     echo ""
@@ -259,17 +260,17 @@ configure_infisical() {
         echo -e "${YELLOW}Infisical CLI not installed. Install it first:${NC}"
         echo "  ./src/scripts/setup/setup-infisical.sh"
         echo ""
-        read -p "Press Enter after installing Infisical CLI..."
+        read -r -p "Press Enter after installing Infisical CLI..."
     fi
 
-    read -p "Infisical Token (Universal Auth): " -s INFISICAL_TOKEN
+    read -r -p "Infisical Token (Universal Auth): " -s INFISICAL_TOKEN
     echo ""
     export INFISICAL_TOKEN
 
-    read -p "Infisical Project ID: " INFISICAL_PROJECT_ID
+    read -r -p "Infisical Project ID: " INFISICAL_PROJECT_ID
     export INFISICAL_PROJECT_ID
 
-    read -p "Environment [dev]: " INFISICAL_ENVIRONMENT
+    read -r -p "Environment [dev]: " INFISICAL_ENVIRONMENT
     INFISICAL_ENVIRONMENT="${INFISICAL_ENVIRONMENT:-dev}"
     export INFISICAL_ENVIRONMENT
 
@@ -292,20 +293,20 @@ configure_infisical_selfhosted() {
         echo -e "${YELLOW}Infisical CLI not installed. Install it first:${NC}"
         echo "  ./src/scripts/setup/setup-infisical.sh"
         echo ""
-        read -p "Press Enter after installing Infisical CLI..."
+        read -r -p "Press Enter after installing Infisical CLI..."
     fi
 
-    read -p "Infisical Server URL (e.g., https://infisical.example.com): " INFISICAL_API_URL
+    read -r -p "Infisical Server URL (e.g., https://infisical.example.com): " INFISICAL_API_URL
     export INFISICAL_API_URL
 
-    read -p "Infisical Token (Universal Auth): " -s INFISICAL_TOKEN
+    read -r -p "Infisical Token (Universal Auth): " -s INFISICAL_TOKEN
     echo ""
     export INFISICAL_TOKEN
 
-    read -p "Infisical Project ID: " INFISICAL_PROJECT_ID
+    read -r -p "Infisical Project ID: " INFISICAL_PROJECT_ID
     export INFISICAL_PROJECT_ID
 
-    read -p "Environment [dev]: " INFISICAL_ENVIRONMENT
+    read -r -p "Environment [dev]: " INFISICAL_ENVIRONMENT
     INFISICAL_ENVIRONMENT="${INFISICAL_ENVIRONMENT:-dev}"
     export INFISICAL_ENVIRONMENT
 

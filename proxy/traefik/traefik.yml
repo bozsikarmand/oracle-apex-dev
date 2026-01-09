@@ -1,0 +1,62 @@
+# Traefik Static Configuration for Oracle APEX
+#
+# This is the main Traefik configuration file.
+# Dynamic configuration (routers, services) is in dynamic.yml
+#
+# Features:
+#   - HTTPS-only with mkcert trusted localhost certificates
+#   - Dashboard at https://localhost:10081
+#   - High ports for rootless Podman (Fedora Kinoite)
+#   - No HTTP listener (HTTPS only)
+#
+# Access APEX at: https://localhost:10443/ords/apex
+
+api:
+  dashboard: true
+  insecure: true  # Allow dashboard access without separate auth (localhost only)
+
+entryPoints:
+  # HTTPS - main entry point with mkcert trusted cert
+  websecure:
+    address: ":8443"
+    http:
+      tls: {}
+
+  # Traefik Dashboard (HTTPS)
+  traefik:
+    address: ":8081"
+    http:
+      tls: {}
+
+# Providers
+providers:
+  # File provider for static routes
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: true
+
+  # Docker/Podman provider disabled for rootless Podman
+  # Uncomment and fix socket path if you need dynamic container discovery
+  # docker:
+  #   endpoint: "unix:///var/run/docker.sock"
+  #   exposedByDefault: false
+  #   network: apex_network
+
+# TLS Configuration - using mkcert trusted certificates
+# Certificates generated with: mkcert localhost 127.0.0.1 ::1 apex.localhost
+# These are trusted by the system and browser (no warnings!)
+
+# Logging
+log:
+  level: INFO
+  format: common
+
+accessLog:
+  format: common
+  filters:
+    statusCodes:
+      - "400-599"
+
+# Health check
+ping:
+  entryPoint: traefik

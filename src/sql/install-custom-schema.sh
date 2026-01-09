@@ -8,6 +8,10 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
+# With compliant passwords (only safe special characters: _ - . # ! + =),
+# no escaping is needed. The passwords work as-is in all contexts.
+# See: docs/PASSWORD_REQUIREMENTS.md
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -31,14 +35,32 @@ DB_PASSWORD="${BAW_DB_PASSWORD:-${ENV_DB_PASSWORD:-}}"
 # Custom schema settings (BAW_ from container, ENV_ from .env file)
 BAW_LIB_PASSWORD="${BAW_LIB_PASSWORD:-${ENV_BAW_LIB_PASSWORD:-${DB_PASSWORD}}}"
 BAW_LIB_LOG_PASSWORD="${BAW_LIB_LOG_PASSWORD:-${ENV_BAW_LIB_LOG_PASSWORD:-${DB_PASSWORD}}}"
-BAW_WORKSPACE_SCHEMA="${BAW_WORKSPACE_SCHEMA:-${ENV_BAW_WORKSPACE_SCHEMA:-DEV_WORKSPACE}}"
+BAW_WORKSPACE_SCHEMA="${BAW_WORKSPACE_SCHEMA:-${ENV_BAW_WORKSPACE_SCHEMA:-CENTRAL}}"
 BAW_WORKSPACE_PASSWORD="${BAW_WORKSPACE_PASSWORD:-${ENV_BAW_WORKSPACE_PASSWORD:-${DB_PASSWORD}}}"
 BAW_CONTAINER_NAME="${BAW_CONTAINER_NAME:-${ENV_BAW_CONTAINER_NAME:-${DB_SERVICE}}}"
+
+# With compliant passwords (only safe special characters: _ - . # ! + =),
+# we don't need URL encoding. The passwords work as-is in all contexts:
+# - SQLcl/SQL*Plus EZConnect strings
+# - loadjava JDBC connections
+# - Docker environment variables
+# - ORDS XML configuration
+#
+# If you get ORA-01017 errors, verify your passwords use only safe characters.
+# See: docs/PASSWORD_REQUIREMENTS.md
+
+# Connection passwords - same as raw (no encoding needed with compliant passwords)
+CONN_DB_PASSWORD="$DB_PASSWORD"
+CONN_WORKSPACE_PASSWORD="$BAW_WORKSPACE_PASSWORD"
+
+# Raw passwords for loadjava (JDBC thin driver)
+RAW_DB_PASSWORD="$DB_PASSWORD"
+RAW_WORKSPACE_PASSWORD="$BAW_WORKSPACE_PASSWORD"
 
 # Schema hierarchy:
 # - LIB: Contains base tables (lib_users, lib_applications, etc.)
 # - LIB_LOG: Contains audit/log tables (lib_users_log, etc.)
-# - WORKSPACE (DEV_WORKSPACE): Contains Java classes, PL/SQL packages, views, synonyms
+# - WORKSPACE (CENTRAL): Contains Java classes, PL/SQL packages, views, synonyms
 
 # SQL directories - supports both apex-oracle-server (/usr/baw/sql) and apex-oracle-database (/opt/oracle/sql)
 if [ -d "/opt/oracle/sql" ]; then
@@ -130,8 +152,87 @@ check_prerequisites() {
 }
 
 ################################################################################
+# Unlock accounts if locked (from failed login attempts)
+# NOTE: With compliant passwords (using only safe characters), we no longer
+# need to sync/change passwords. The Oracle container password is set via
+# ORACLE_PWD environment variable and should match ENV_DB_PASSWORD.
+#
+# This function only UNLOCKS accounts - it does NOT change passwords.
+# Password changes are problematic because:
+# - SYSTEM is a COMMON user requiring CONTAINER=ALL (CDB architecture)
+# - Trying to change passwords causes ORA-65066 errors
+# - With compliant passwords, there's no need to change them
+################################################################################
+unlock_accounts_if_locked() {
+    log_info "Checking for locked accounts..."
+
+    # Only works if we have SYSDBA access (running inside DB container)
+    if [ -n "$ORACLE_SID" ] && [ -n "$ORACLE_HOME" ]; then
+        log_info "SYSDBA access available, checking account status..."
+
+        $SQL_CMD -S "/ as sysdba" << EOSQL > /tmp/unlock_accounts.log 2>&1
+SET SERVEROUTPUT ON
+-- Switch to PDB
+ALTER SESSION SET CONTAINER=${DB_SERVICE};
+
+-- Unlock SYSTEM if locked
+DECLARE
+    v_status VARCHAR2(32);
+BEGIN
+    SELECT account_status INTO v_status FROM dba_users WHERE username = 'SYSTEM';
+    IF v_status LIKE '%LOCKED%' THEN
+        EXECUTE IMMEDIATE 'ALTER USER SYSTEM ACCOUNT UNLOCK';
+        DBMS_OUTPUT.PUT_LINE('SYSTEM account unlocked');
+    ELSE
+        DBMS_OUTPUT.PUT_LINE('SYSTEM account status: ' || v_status);
+    END IF;
+EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+        DBMS_OUTPUT.PUT_LINE('SYSTEM user not found in PDB');
+END;
+/
+
+-- Unlock workspace schema if it exists and is locked
+DECLARE
+    v_status VARCHAR2(32);
+    v_count NUMBER;
+BEGIN
+    SELECT COUNT(*) INTO v_count FROM dba_users WHERE username = UPPER('${BAW_WORKSPACE_SCHEMA}');
+    IF v_count > 0 THEN
+        SELECT account_status INTO v_status FROM dba_users WHERE username = UPPER('${BAW_WORKSPACE_SCHEMA}');
+        IF v_status LIKE '%LOCKED%' THEN
+            EXECUTE IMMEDIATE 'ALTER USER ${BAW_WORKSPACE_SCHEMA} ACCOUNT UNLOCK';
+            DBMS_OUTPUT.PUT_LINE('${BAW_WORKSPACE_SCHEMA} account unlocked');
+        ELSE
+            DBMS_OUTPUT.PUT_LINE('${BAW_WORKSPACE_SCHEMA} account status: ' || v_status);
+        END IF;
+    ELSE
+        DBMS_OUTPUT.PUT_LINE('${BAW_WORKSPACE_SCHEMA} does not exist yet (will be created by migrations)');
+    END IF;
+END;
+/
+
+EXIT;
+EOSQL
+
+        # Show output
+        cat /tmp/unlock_accounts.log 2>/dev/null || echo "(no output)"
+
+        if grep -qi "ORA-" /tmp/unlock_accounts.log; then
+            log_warn "Account unlock had issues:"
+            grep -i "ORA-" /tmp/unlock_accounts.log || true
+        else
+            log_success "Account status check completed"
+        fi
+    else
+        log_info "SYSDBA access not available - skipping account unlock check"
+    fi
+}
+
+################################################################################
 # Execute SQL file (with wrapper for clean exit)
 # Usage: execute_sql_file <sql_file> <description> [schema_user] [schema_password]
+# NOTE: Passwords must use only safe characters (no URL encoding needed)
 ################################################################################
 execute_sql_file() {
     local sql_file="$1"
@@ -159,10 +260,14 @@ COMMIT;
 EXIT;
 EOF
 
+    # Build connection string
+    # With compliant passwords (only safe characters), no escaping needed
+    local connect_str="${schema_user}/${schema_password}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}"
+
     if [ "$SQL_CMD" = "sql" ]; then
-        sql -s "${schema_user}/${schema_password}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
+        sql -s "$connect_str" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
     else
-        sqlplus -s "${schema_user}/${schema_password}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
+        sqlplus -s "$connect_str" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
     fi
 
     local result=$?
@@ -196,9 +301,10 @@ execute_sql_with_vars() {
 
     log_info "Executing: $description"
 
-    # Substitution variable values (already set from ENV_ variables at top of script)
+    # Substitution variable values - with compliant passwords, no escaping needed
     local lib_password="${BAW_LIB_PASSWORD}"
     local lib_log_password="${BAW_LIB_LOG_PASSWORD}"
+    local workspace_password="${BAW_WORKSPACE_PASSWORD}"
     local workspace_schema="${BAW_WORKSPACE_SCHEMA}"
     local container_name="${BAW_CONTAINER_NAME}"
 
@@ -207,6 +313,7 @@ execute_sql_with_vars() {
 -- Define substitution variables for migration scripts
 DEFINE lib_password = '${lib_password}'
 DEFINE lib_log_password = '${lib_log_password}'
+DEFINE workspace_password = '${workspace_password}'
 DEFINE workspace_schema = '${workspace_schema}'
 DEFINE container_name = '${container_name}'
 
@@ -223,9 +330,9 @@ EOF
     log_info "  Connecting as: ${DB_ADMIN_USER}"
 
     if [ "$SQL_CMD" = "sql" ]; then
-        sql -s "${DB_ADMIN_USER}/${DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
+        sql -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
     else
-        sqlplus -s "${DB_ADMIN_USER}/${DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
+        sqlplus -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
     fi
 
     local result=$?
@@ -257,7 +364,8 @@ download_jar_dependencies() {
     local failed_count=0
 
     for jar_url in "${JAR_FILES[@]}"; do
-        local jar_name=$(basename "$jar_url")
+        local jar_name
+        jar_name=$(basename "$jar_url")
         local jar_path="${JAR_DIR}/${jar_name}"
 
         # Skip if already downloaded
@@ -307,7 +415,9 @@ load_jar_dependencies() {
     local jar_count=0
     local failed_count=0
     # Load into workspace schema where Java classes will be created
-    local connect_string="${BAW_WORKSPACE_SCHEMA}/${BAW_WORKSPACE_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}"
+    # IMPORTANT: loadjava uses JDBC which does NOT URL-decode passwords
+    # Must use raw password, not URL-encoded version
+    local connect_string="${BAW_WORKSPACE_SCHEMA}/${RAW_WORKSPACE_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}"
 
     # Check if loadjava is available (Oracle DB container paths)
     local loadjava_cmd=""
@@ -329,7 +439,8 @@ load_jar_dependencies() {
 
         # Load JAR files in the ORDER defined in JAR_FILES array (dependency order!)
         for jar_url in "${JAR_FILES[@]}"; do
-            local jar_name=$(basename "$jar_url")
+            local jar_name
+            jar_name=$(basename "$jar_url")
             local jar_file="${JAR_DIR}/${jar_name}"
 
             if [ -f "$jar_file" ]; then
@@ -381,7 +492,9 @@ install_java_classes() {
 
     local java_count=0
     local failed_count=0
-    local connect_string="${BAW_WORKSPACE_SCHEMA}/${BAW_WORKSPACE_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}"
+    # IMPORTANT: loadjava uses JDBC which does NOT URL-decode passwords
+    # Must use raw password, not URL-encoded version
+    local connect_string="${BAW_WORKSPACE_SCHEMA}/${RAW_WORKSPACE_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}"
 
     # Check if loadjava is available
     local loadjava_cmd=""
@@ -403,7 +516,8 @@ install_java_classes() {
 
         for java_file in "$JAVA_DIR"/*.java; do
             if [ -f "$java_file" ]; then
-                local filename=$(basename "$java_file")
+                local filename
+                filename=$(basename "$java_file")
                 log_info "Loading Java source: $filename"
 
                 # -v = verbose
@@ -431,7 +545,7 @@ END;
 /
 EXIT;
 RECOMP_EOF
-                sqlplus -s "${DB_ADMIN_USER}/${DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/recomp.sql 2>&1 | tee -a /tmp/recomp.log
+                sqlplus -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/recomp.sql 2>&1 | tee -a /tmp/recomp.log
             fi
         done
     else
@@ -439,7 +553,8 @@ RECOMP_EOF
         log_warn "loadjava not found, using SQL method..."
         for java_file in "$JAVA_DIR"/*.java; do
             if [ -f "$java_file" ]; then
-                local filename=$(basename "$java_file")
+                local filename
+                filename=$(basename "$java_file")
                 log_info "Loading Java (SQL method): $filename"
 
                 # Create SQL wrapper to load Java source
@@ -481,13 +596,19 @@ execute_sql_as_sysdba() {
 
     log_info "Executing as SYSDBA: $description"
 
-    # Substitution variable values
+    # Substitution variable values - with compliant passwords, no escaping needed
+    local lib_password="${BAW_LIB_PASSWORD}"
+    local lib_log_password="${BAW_LIB_LOG_PASSWORD}"
+    local workspace_password="${BAW_WORKSPACE_PASSWORD}"
     local workspace_schema="${BAW_WORKSPACE_SCHEMA}"
     local container_name="${BAW_CONTAINER_NAME}"
 
     # Create wrapper with variable definitions
     cat > /tmp/sql_wrapper_sysdba.sql << EOF
 -- Define substitution variables
+DEFINE lib_password = '${lib_password}'
+DEFINE lib_log_password = '${lib_log_password}'
+DEFINE workspace_password = '${workspace_password}'
 DEFINE workspace_schema = '${workspace_schema}'
 DEFINE container_name = '${container_name}'
 
@@ -521,6 +642,7 @@ EOF
     # Method 2: Network connection with SYS password (if Method 1 failed or not available)
     if [ $sysdba_result -ne 0 ]; then
         # SYS password - try environment variable or same as DB_PASSWORD
+        # With compliant passwords (safe chars only), no encoding needed
         local sys_password="${BAW_SYS_PASSWORD:-${DB_PASSWORD}}"
 
         log_info "  Connecting as SYSDBA via network (SYS user)"
@@ -565,12 +687,13 @@ run_migrations() {
     # Sort files numerically by prefix, run only 00-89 (before packages)
     for sql_file in $(ls "$MIGRATION_DIR"/*.sql 2>/dev/null | sort -V); do
         if [ -f "$sql_file" ]; then
-            local filename=$(basename "$sql_file")
+            local filename
+            filename=$(basename "$sql_file")
             # Skip obsolete directory files and post-package migrations (90+)
             if [[ "$filename" != _obsolete* ]] && [[ ! "$filename" =~ ^9[0-9]_ ]]; then
                 # Check if script requires SYSDBA privileges
-                # Scripts starting with 00_ contain GRANT on SYS objects
-                if [[ "$filename" == 00_* ]]; then
+                # Scripts starting with 00 (00_, 00a_, 00b_, etc.) require SYSDBA
+                if [[ "$filename" == 00* ]]; then
                     log_info "Script $filename requires SYSDBA privileges"
                     execute_sql_as_sysdba "$sql_file" "Migration (SYSDBA): $filename" || true
                     ((sysdba_count++))
@@ -605,7 +728,8 @@ run_post_package_migrations() {
     # Sort files numerically by prefix, run only 90+ (after packages)
     for sql_file in $(ls "$MIGRATION_DIR"/*.sql 2>/dev/null | sort -V); do
         if [ -f "$sql_file" ]; then
-            local filename=$(basename "$sql_file")
+            local filename
+            filename=$(basename "$sql_file")
             # Only run post-package migrations (90+)
             if [[ "$filename" =~ ^9[0-9]_ ]]; then
                 execute_sql_with_vars "$sql_file" "Migration: $filename" || true
@@ -638,7 +762,8 @@ install_packages() {
     log_info "Installing package specifications..."
     for pks_file in "$PKGS_DIR"/*.pks; do
         if [ -f "$pks_file" ]; then
-            local filename=$(basename "$pks_file")
+            local filename
+            filename=$(basename "$pks_file")
             # Execute as workspace schema user
             execute_sql_file "$pks_file" "Package spec: $filename" "$BAW_WORKSPACE_SCHEMA" "$BAW_WORKSPACE_PASSWORD" || true
             ((pkg_count++))
@@ -649,7 +774,8 @@ install_packages() {
     log_info "Installing package bodies..."
     for pkb_file in "$PKGS_DIR"/*.pkb; do
         if [ -f "$pkb_file" ]; then
-            local filename=$(basename "$pkb_file")
+            local filename
+            filename=$(basename "$pkb_file")
             # Execute as workspace schema user
             execute_sql_file "$pkb_file" "Package body: $filename" "$BAW_WORKSPACE_SCHEMA" "$BAW_WORKSPACE_PASSWORD" || true
         fi
@@ -717,9 +843,9 @@ EOF
 
     # Execute as admin user (system) - DBMS_UTILITY.COMPILE_SCHEMA doesn't require SYSDBA
     if [ "$SQL_CMD" = "sql" ]; then
-        sql -s "${DB_ADMIN_USER}/${DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/compile_invalid.sql > /tmp/sql_output.log 2>&1
+        sql -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/compile_invalid.sql > /tmp/sql_output.log 2>&1
     else
-        sqlplus -s "${DB_ADMIN_USER}/${DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/compile_invalid.sql > /tmp/sql_output.log 2>&1
+        sqlplus -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/compile_invalid.sql > /tmp/sql_output.log 2>&1
     fi
 
     local result=$?
@@ -767,6 +893,10 @@ main() {
     echo ""
 
     check_prerequisites || exit 1
+
+    # Check for and unlock any locked accounts (from previous failed attempts)
+    # NOTE: We no longer try to change passwords - just unlock if needed
+    unlock_accounts_if_locked
 
     echo ""
     log_info "Starting custom schema installation..."

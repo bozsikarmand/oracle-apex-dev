@@ -1,0 +1,64 @@
+# Caddy Reverse Proxy Overlay
+#
+# Use this instead of the default Traefik proxy.
+# Caddy is simpler and excellent for localhost development.
+#
+# Usage:
+#   podman-compose -f docker-compose.yml -f docker-compose.caddy.yml up -d
+#
+# Or set in install.sh:
+#   ENV_PROXY_TYPE=caddy ./install.sh
+#
+# Access URLs:
+#   https://localhost/ords/apex        (trusted HTTPS)
+#   https://apex.localhost/ords/apex   (alternative)
+
+services:
+  # Disable Traefik
+  traefik:
+    profiles:
+      - disabled
+
+  # Enable Caddy
+  caddy:
+    image: docker.io/library/caddy:2-alpine
+    container_name: apex-caddy-proxy
+    hostname: caddy
+    ports:
+      - "${ENV_PROXY_HTTP_PORT:-80}:80"
+      - "${ENV_PROXY_HTTPS_PORT:-443}:443"
+      - "2019:2019"
+    volumes:
+      - ./proxy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      baw-oracle-server:
+        condition: service_healthy
+    environment:
+      - TZ=${ENV_TIME_ZONE:-Europe/Budapest}
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:2019/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - apex_network
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "128M"
+        reservations:
+          cpus: "0.1"
+          memory: "32M"
+
+volumes:
+  caddy_data:
+    driver: local
+    name: apex_caddy_data
+  caddy_config:
+    driver: local
+    name: apex_caddy_config

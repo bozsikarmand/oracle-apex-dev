@@ -1,0 +1,34 @@
+# Oracle APEX Build System - Default Configuration
+# These values are used when no profile or CLI options are specified
+
+server:
+  ol_version: "9"
+  java_version: "17"
+  ords_mode: "standalone"
+
+database:
+  version: "23ai"
+  edition: "free"
+  sid: "FREE"
+  service: "FREEPDB1"
+  enable_archivelog: false
+
+ssl:
+  type: "self-signed"
+  # domain: ""     # Required for ACME
+  # email: ""      # Required for ACME
+
+resources:
+  database:
+    cpu: "2"
+    memory: "4g"
+  server:
+    cpu: "1"
+    memory: "2g"
+
+ports:
+  database: 1521
+  ords_https: 9443
+  health: 3000
+  metrics: 3001
+  em_express: 5500

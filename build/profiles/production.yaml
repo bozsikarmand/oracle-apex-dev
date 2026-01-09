@@ -1,0 +1,60 @@
+# Production Profile
+# Full production configuration with security and HA features
+
+profile: production
+description: "Production environment - security hardened, HA enabled"
+
+server:
+  ol_version: "9"
+  java_version: "17"
+  ords_mode: "tomcat"
+
+database:
+  version: "23ai"
+  edition: "enterprise"  # Change to "free" if no license
+  enable_archivelog: true
+
+ssl:
+  provider: "acme"
+  # domain: "apex.example.com"  # Set via CLI or environment
+  # email: "admin@example.com"  # Set via CLI or environment
+
+security:
+  cis_hardening: true
+  audit_logging: true
+  tls_min_version: "1.2"
+  password_policy:
+    min_length: 16
+    require_special: true
+    require_numbers: true
+    require_uppercase: true
+
+ha:
+  dataguard:
+    enabled: true  # Requires Enterprise Edition
+    sync_mode: "async"  # sync | async
+  rman:
+    enabled: true
+    schedule: "0 2 * * *"
+    retention_days: 14
+    backup_type: "incremental"
+    compression: true
+
+resources:
+  database:
+    cpu: "4"
+    memory: "8g"
+  server:
+    cpu: "2"
+    memory: "4g"
+
+# Production-specific settings
+monitoring:
+  prometheus_metrics: true
+  health_checks: true
+  alerting: true
+
+debug:
+  ords_debug: false
+  apex_debug: false
+  verbose_logging: false

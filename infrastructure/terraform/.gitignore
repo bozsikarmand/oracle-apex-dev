@@ -1,0 +1,37 @@
+# OpenTofu
+.tofu/
+.terraform/
+.terraform.lock.hcl
+*.tfplan
+tfplan
+
+# Sensitive files - NEVER commit these!
+terraform.tfstate
+terraform.tfstate.backup
+terraform.tfvars
+tofu.tfstate
+tofu.tfstate.backup
+tofu.tfvars
+*.auto.tfvars
+crash.log
+
+# Encrypted files ARE safe to commit
+!*.enc
+
+# Local files
+*.local
+.DS_Store
+
+# Logs
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Age keys - NEVER commit!
+*.pem
+*.key
+keys.txt

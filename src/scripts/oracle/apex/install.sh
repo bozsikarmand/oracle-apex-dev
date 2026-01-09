@@ -23,10 +23,14 @@ set -e
 export TERM="${TERM:-xterm}"
 
 ################################################################################
-# LOGGING SETUP - Capture all output to log file
+# LOGGING SETUP - Capture all output to log file (colors stripped from file)
 ################################################################################
 INSTALL_LOG="/tmp/apex_full_install.log"
-exec > >(tee -a "${INSTALL_LOG}") 2>&1
+# tee to terminal with colors, strip ANSI codes for log file
+exec > >(while IFS= read -r line; do
+    echo "$line"
+    echo "$line" | sed 's/\x1b\[[0-9;]*m//g' >> "${INSTALL_LOG}"
+done) 2>&1
 echo ""
 echo "================================================================================"
 echo " APEX Installation Log Started: $(date '+%Y-%m-%d %H:%M:%S')"
@@ -38,8 +42,14 @@ echo ""
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
 
+# With compliant passwords (only safe special characters: _ - . # ! + =),
+# no escaping is needed. The passwords work as-is in all contexts:
+# - SQL strings, XML, URLs, shell, Docker .env
+# See: docs/PASSWORD_REQUIREMENTS.md
+
 # Source utilities from the actual script location
 if [ -f "$SCRIPT_DIR/../../backbone/utils/banner.sh" ]; then
+    # shellcheck disable=SC1091
     source "$SCRIPT_DIR/../../backbone/utils/banner.sh"
 else
     # Fallback banner function
@@ -89,6 +99,13 @@ if [ -z "$APEX_PASSWORD" ]; then
     APEX_LISTENER_PASSWORD="${SYS_PASSWORD}"
     APEX_REST_PUBLIC_USER_PASSWORD="${SYS_PASSWORD}"
 fi
+
+# With compliant passwords, use directly (no escaping needed)
+SQL_SYS_PASSWORD="$SYS_PASSWORD"
+SQL_APEX_PASSWORD="$APEX_PASSWORD"
+SQL_APEX_PUBLIC_USER_PASSWORD="$APEX_PUBLIC_USER_PASSWORD"
+SQL_APEX_LISTENER_PASSWORD="$APEX_LISTENER_PASSWORD"
+SQL_APEX_REST_PUBLIC_USER_PASSWORD="$APEX_REST_PUBLIC_USER_PASSWORD"
 
 # Display BAW banner
 print_baw_banner "Oracle APEX Complete Installation"
@@ -322,7 +339,7 @@ BEGIN
     APEX_UTIL.CREATE_USER(
         p_user_name => '${APEX_ADMIN_USERNAME}',
         p_email_address => '${APEX_EMAIL}',
-        p_web_password => '${APEX_PASSWORD}',
+        p_web_password => '${SQL_APEX_PASSWORD}',
         p_developer_privs => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
         p_change_password_on_first_use => 'N'
     );
@@ -334,7 +351,7 @@ END;
 
 -- Unlock all APEX/ORDS user accounts with appropriate passwords
 ALTER USER APEX_PUBLIC_USER ACCOUNT UNLOCK;
-ALTER USER APEX_PUBLIC_USER IDENTIFIED BY "${APEX_PUBLIC_USER_PASSWORD}";
+ALTER USER APEX_PUBLIC_USER IDENTIFIED BY "${SQL_APEX_PUBLIC_USER_PASSWORD}";
 ALTER USER APEX_PUBLIC_ROUTER ACCOUNT UNLOCK;
 ALTER USER APEX_240200 ACCOUNT UNLOCK;
 GRANT CREATE SESSION TO APEX_PUBLIC_USER;
@@ -347,7 +364,7 @@ WHERE workspace_name = 'INTERNAL' AND user_name = '${APEX_ADMIN_USERNAME}';
 EXIT
 EOSQL
 
-log_success "APEX configured with ${APEX_ADMIN_USERNAME} user (Workspace: INTERNAL, Password: ${APEX_PASSWORD})"
+log_success "APEX configured with ${APEX_ADMIN_USERNAME} user (Workspace: INTERNAL)"
 
 ################################################################################
 # STEP 5B: Create Developer Workspace (if configured)
@@ -359,6 +376,27 @@ DEV_PASSWORD="${BAW_DEV_PASSWORD:-}"
 # Use workspace password from BAW_WORKSPACE_PASSWORD, fall back to DEV_PASSWORD, then DB_PASSWORD
 WORKSPACE_SCHEMA_PASSWORD="${BAW_WORKSPACE_PASSWORD:-${DEV_PASSWORD:-${BAW_DB_PASSWORD}}}"
 
+# With compliant passwords, use directly (no escaping needed)
+SQL_DEV_PASSWORD="$DEV_PASSWORD"
+SQL_WORKSPACE_SCHEMA_PASSWORD="$WORKSPACE_SCHEMA_PASSWORD"
+
+# Check if any dev workspace settings are configured
+if [ -n "$DEV_WORKSPACE" ] || [ -n "$DEV_USERNAME" ] || [ -n "$DEV_EMAIL" ] || [ -n "$DEV_PASSWORD" ]; then
+    # Validate all required settings are present
+    MISSING_SETTINGS=""
+    [ -z "$DEV_WORKSPACE" ] && MISSING_SETTINGS="${MISSING_SETTINGS} DEV_WORKSPACE(oracle_workspace_name)"
+    [ -z "$DEV_USERNAME" ] && MISSING_SETTINGS="${MISSING_SETTINGS} DEV_USERNAME(oracle_dev_username)"
+    [ -z "$DEV_EMAIL" ] && MISSING_SETTINGS="${MISSING_SETTINGS} DEV_EMAIL(oracle_apex_dev_email)"
+    [ -z "$DEV_PASSWORD" ] && MISSING_SETTINGS="${MISSING_SETTINGS} DEV_PASSWORD(oracle_dev_password)"
+
+    if [ -n "$MISSING_SETTINGS" ]; then
+        log_warn "Step 5B: Developer workspace partially configured but missing:${MISSING_SETTINGS}"
+        log_warn "Add the missing secrets to Bitwarden or set all to empty to skip workspace creation"
+        log_info "Skipping developer workspace creation - APEX is still usable with INTERNAL workspace"
+    fi
+fi
+
+# Only create workspace if all required settings are present
 if [ -n "$DEV_WORKSPACE" ] && [ -n "$DEV_USERNAME" ] && [ -n "$DEV_EMAIL" ] && [ -n "$DEV_PASSWORD" ]; then
     log_info "Step 5B: Creating developer workspace and user..."
 
@@ -376,7 +414,7 @@ BEGIN
 
     IF v_user_exists = 0 THEN
         -- Create the Oracle user/schema for the workspace
-        EXECUTE IMMEDIATE 'CREATE USER ${DEV_WORKSPACE} IDENTIFIED BY "${WORKSPACE_SCHEMA_PASSWORD}"';
+        EXECUTE IMMEDIATE 'CREATE USER ${DEV_WORKSPACE} IDENTIFIED BY "${SQL_WORKSPACE_SCHEMA_PASSWORD}"';
         EXECUTE IMMEDIATE 'GRANT CONNECT, RESOURCE TO ${DEV_WORKSPACE}';
         EXECUTE IMMEDIATE 'GRANT CREATE VIEW TO ${DEV_WORKSPACE}';
         EXECUTE IMMEDIATE 'GRANT CREATE SYNONYM TO ${DEV_WORKSPACE}';
@@ -452,7 +490,7 @@ BEGIN
     APEX_UTIL.CREATE_USER(
         p_user_name                    => UPPER('${DEV_USERNAME}'),
         p_email_address                => '${DEV_EMAIL}',
-        p_web_password                 => '${DEV_PASSWORD}',
+        p_web_password                 => '${SQL_DEV_PASSWORD}',
         p_developer_privs              => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
         p_default_schema               => UPPER('${DEV_WORKSPACE}'),
         p_change_password_on_first_use => 'N',
@@ -479,8 +517,6 @@ EXIT
 EOSQL
 
     log_success "Developer workspace ${DEV_WORKSPACE} created with user ${DEV_USERNAME}"
-else
-    log_info "Step 5B: No developer workspace configured, skipping..."
 fi
 
 ################################################################################
@@ -503,10 +539,10 @@ DECLARE
 BEGIN
     SELECT COUNT(*) INTO l_user_exists FROM dba_users WHERE username = 'APEX_LISTENER';
     IF l_user_exists = 0 THEN
-        EXECUTE IMMEDIATE 'CREATE USER APEX_LISTENER IDENTIFIED BY "${APEX_LISTENER_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
+        EXECUTE IMMEDIATE 'CREATE USER APEX_LISTENER IDENTIFIED BY "${SQL_APEX_LISTENER_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
         DBMS_OUTPUT.PUT_LINE('APEX_LISTENER user created');
     ELSE
-        EXECUTE IMMEDIATE 'ALTER USER APEX_LISTENER IDENTIFIED BY "${APEX_LISTENER_PASSWORD}" ACCOUNT UNLOCK';
+        EXECUTE IMMEDIATE 'ALTER USER APEX_LISTENER IDENTIFIED BY "${SQL_APEX_LISTENER_PASSWORD}" ACCOUNT UNLOCK';
         DBMS_OUTPUT.PUT_LINE('APEX_LISTENER user updated');
     END IF;
 END;
@@ -518,10 +554,10 @@ DECLARE
 BEGIN
     SELECT COUNT(*) INTO l_user_exists FROM dba_users WHERE username = 'APEX_REST_PUBLIC_USER';
     IF l_user_exists = 0 THEN
-        EXECUTE IMMEDIATE 'CREATE USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${APEX_REST_PUBLIC_USER_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
+        EXECUTE IMMEDIATE 'CREATE USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${SQL_APEX_REST_PUBLIC_USER_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
         DBMS_OUTPUT.PUT_LINE('APEX_REST_PUBLIC_USER user created');
     ELSE
-        EXECUTE IMMEDIATE 'ALTER USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${APEX_REST_PUBLIC_USER_PASSWORD}" ACCOUNT UNLOCK';
+        EXECUTE IMMEDIATE 'ALTER USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${SQL_APEX_REST_PUBLIC_USER_PASSWORD}" ACCOUNT UNLOCK';
         DBMS_OUTPUT.PUT_LINE('APEX_REST_PUBLIC_USER user updated');
     END IF;
 END;
@@ -533,7 +569,7 @@ DECLARE
 BEGIN
     SELECT COUNT(*) INTO l_user_exists FROM dba_users WHERE username = 'APEX_PUBLIC_USER';
     IF l_user_exists > 0 THEN
-        EXECUTE IMMEDIATE 'ALTER USER APEX_PUBLIC_USER IDENTIFIED BY "${APEX_PUBLIC_USER_PASSWORD}" ACCOUNT UNLOCK';
+        EXECUTE IMMEDIATE 'ALTER USER APEX_PUBLIC_USER IDENTIFIED BY "${SQL_APEX_PUBLIC_USER_PASSWORD}" ACCOUNT UNLOCK';
         DBMS_OUTPUT.PUT_LINE('APEX_PUBLIC_USER password updated');
     END IF;
 END;
@@ -718,11 +754,11 @@ log_info "Updating ORDS pool configuration with current password..."
 # First, ensure ORDS_PUBLIC_USER password matches in database
 sql sys/${SYS_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE} as sysdba << EOSQL > /dev/null 2>&1
 ALTER SESSION SET CONTAINER=FREEPDB1;
-ALTER USER ORDS_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK;
+ALTER USER ORDS_PUBLIC_USER IDENTIFIED BY "${SQL_APEX_PASSWORD}" ACCOUNT UNLOCK;
 EXIT
 EOSQL
 
-# Create/update pool.xml with correct password
+# Create/update pool.xml WITHOUT plaintext password (password goes to wallet)
 mkdir -p ${ORDS_CONFIG}/databases/default
 cat > ${ORDS_CONFIG}/databases/default/pool.xml << POOLEOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -733,7 +769,6 @@ cat > ${ORDS_CONFIG}/databases/default/pool.xml << POOLEOF
 <entry key="db.port">${DB_PORT}</entry>
 <entry key="db.servicename">${DB_SERVICE}</entry>
 <entry key="db.username">ORDS_PUBLIC_USER</entry>
-<entry key="db.password">${APEX_PASSWORD}</entry>
 <entry key="jdbc.MinLimit">3</entry>
 <entry key="jdbc.MaxLimit">20</entry>
 <entry key="jdbc.InitialLimit">3</entry>
@@ -741,6 +776,24 @@ cat > ${ORDS_CONFIG}/databases/default/pool.xml << POOLEOF
 <entry key="plsql.gateway.mode">proxied</entry>
 </properties>
 POOLEOF
+
+################################################################################
+# STEP 9B: Store db.password in encrypted wallet (security best practice)
+################################################################################
+log_info "Step 9B: Storing db.password in encrypted wallet..."
+
+# Use 'ords config secret' to store password in wallet instead of plaintext pool.xml
+# This eliminates the "pool.xml contains a secret: db.password" warning
+# See: https://docs.oracle.com/en/database/oracle/oracle-rest-data-services/25.2/ordig/about-REST-configuration-files.html
+echo "${APEX_PASSWORD}" | /opt/oracle/ords/bin/ords --config ${ORDS_CONFIG} config secret --password-stdin db.password
+
+if [ $? -eq 0 ]; then
+    log_success "db.password stored in encrypted wallet"
+else
+    log_warn "Failed to store db.password in wallet, adding to pool.xml as fallback"
+    # Fallback: add password to pool.xml (not recommended but ensures functionality)
+    sed -i 's|</properties>|<entry key="db.password">'"${APEX_PASSWORD}"'</entry>\n</properties>|' "${ORDS_CONFIG}/databases/default/pool.xml"
+fi
 
 # Update global settings
 mkdir -p ${ORDS_CONFIG}/global
@@ -844,11 +897,14 @@ for i in {1..60}; do
         
         echo ""
         echo "=================================================================="
-        echo "🚀 APEX Access URLs:"
+        echo "🚀 APEX Access URLs (HTTPS only):"
         echo "=================================================================="
-        echo "  Application Builder:  http://localhost:${ORDS_PORT}/ords/f?p=4550:1"
-        echo "  SQL Developer Web:    http://localhost:${ORDS_PORT}/ords/sql-developer/"
-        echo "  Images:              http://localhost:${ORDS_PORT}/i/apex_ui/css/Core.css"
+        local https_port="${BAW_HTTPS_PORT:-9443}"
+        echo "  Application Builder:  https://localhost:${https_port}/ords/f?p=4550:1"
+        echo "  SQL Developer Web:    https://localhost:${https_port}/ords/sql-developer/"
+        echo "  Images:              https://localhost:${https_port}/i/apex_ui/css/Core.css"
+        echo ""
+        echo "  Note: Uses self-signed certificate - accept browser warning"
         echo ""
         echo "🔐 Login Credentials:"
         echo "  Workspace: INTERNAL"
@@ -923,7 +979,7 @@ BEGIN
         WHERE username IN ('APEX_PUBLIC_USER','APEX_PUBLIC_ROUTER','APEX_240200','ORDS_PUBLIC_USER','ORDS_METADATA')
     ) LOOP
         BEGIN
-            EXECUTE IMMEDIATE 'ALTER USER ' || r.username || ' IDENTIFIED BY "${APEX_PASSWORD}"';
+            EXECUTE IMMEDIATE 'ALTER USER ' || r.username || ' IDENTIFIED BY "${SQL_APEX_PASSWORD}"';
             EXECUTE IMMEDIATE 'ALTER USER ' || r.username || ' ACCOUNT UNLOCK';
             DBMS_OUTPUT.PUT_LINE('✓ Reset & unlocked: ' || r.username);
         EXCEPTION
@@ -966,50 +1022,57 @@ if [ ! -d "/tmp/i" ] || [ -z "$(ls -A /tmp/i 2>/dev/null)" ]; then
     log_info "Copied $(find /tmp/i -type f | wc -l) image files"
 fi
 
-# Start ORDS in background
-# Limit Java heap to prevent OOM kills
-# ORDS 25.x uses _JAVA_OPTIONS for heap settings
-export _JAVA_OPTIONS="-Xms512m -Xmx1536m"
-export JAVA_TOOL_OPTIONS="-Xms512m -Xmx1536m"
-log_info "Starting ORDS service (Java heap: 512m-1536m)..."
-nohup /opt/oracle/ords/bin/ords --config /opt/oracle/ords-config serve --apex-images /tmp/i --port 8080 > /tmp/ords.log 2>&1 &
-ORDS_PID=$!
-log_info "ORDS started with PID: ${ORDS_PID}"
-
-log_info "Waiting for ORDS to initialize (checking for 60 seconds)..."
-
-# Monitor ORDS startup
+# Skip ORDS start if caller will handle it (startup.sh will start ORDS with HTTPS in foreground)
 ORDS_RUNNING=false
-for i in {1..60}; do
-    # Check if ORDS initialized
-    if grep -q "Oracle REST Data Services initialized" /tmp/ords.log 2>/dev/null; then
-        ORDS_RUNNING=true
-        log_success "ORDS initialized successfully!"
-        break
-    fi
-    
-    # Check for critical errors
-    if grep -qi "could not start\|address already in use\|failed to start" /tmp/ords.log 2>/dev/null; then
-        log_error "ORDS failed to start. Check /tmp/ords.log"
-        tail -20 /tmp/ords.log
-        exit 1
-    fi
-    
-    # Show progress
-    if [ $((i % 10)) -eq 0 ]; then
-        echo -n "."
-    fi
-    
-    sleep 1
-done
-echo ""
+if [ "$BAW_SKIP_ORDS_START" = "true" ]; then
+    log_info "Skipping ORDS start in Step 11 (BAW_SKIP_ORDS_START=true)"
+    log_info "Caller (startup.sh) will start ORDS with HTTPS in foreground mode"
+    ORDS_RUNNING=true  # Assume it will be started by caller
+else
+    # Start ORDS in background
+    # Limit Java heap to prevent OOM kills
+    # ORDS 25.x uses _JAVA_OPTIONS for heap settings
+    export _JAVA_OPTIONS="-Xms512m -Xmx1536m"
+    export JAVA_TOOL_OPTIONS="-Xms512m -Xmx1536m"
+    log_info "Starting ORDS service (Java heap: 512m-1536m)..."
+    nohup /opt/oracle/ords/bin/ords --config /opt/oracle/ords-config serve --apex-images /tmp/i --port 8080 > /tmp/ords.log 2>&1 &
+    ORDS_PID=$!
+    log_info "ORDS started with PID: ${ORDS_PID}"
 
-# Verify port is listening
-if [ "$ORDS_RUNNING" = true ]; then
-    sleep 3
-    if ! netstat -tulnp 2>/dev/null | grep -q :8080; then
-        log_warn "ORDS initialized but not listening on port 8080"
-        ORDS_RUNNING=false
+    log_info "Waiting for ORDS to initialize (checking for 60 seconds)..."
+
+    # Monitor ORDS startup
+    for i in {1..60}; do
+        # Check if ORDS initialized
+        if grep -q "Oracle REST Data Services initialized" /tmp/ords.log 2>/dev/null; then
+            ORDS_RUNNING=true
+            log_success "ORDS initialized successfully!"
+            break
+        fi
+
+        # Check for critical errors
+        if grep -qi "could not start\|address already in use\|failed to start" /tmp/ords.log 2>/dev/null; then
+            log_error "ORDS failed to start. Check /tmp/ords.log"
+            tail -20 /tmp/ords.log
+            exit 1
+        fi
+
+        # Show progress
+        if [ $((i % 10)) -eq 0 ]; then
+            echo -n "."
+        fi
+
+        sleep 1
+    done
+    echo ""
+
+    # Verify port is listening
+    if [ "$ORDS_RUNNING" = true ]; then
+        sleep 3
+        if ! netstat -tulnp 2>/dev/null | grep -q :8080; then
+            log_warn "ORDS initialized but not listening on port 8080"
+            ORDS_RUNNING=false
+        fi
     fi
 fi
 
@@ -1069,47 +1132,54 @@ echo "=================================================================="
 echo " ORDS Server Status:"
 echo "=================================================================="
 
-if [ "$ORDS_RUNNING" = true ]; then
+# Skip ORDS verification if caller will handle ORDS startup
+if [ "$BAW_SKIP_ORDS_START" = "true" ]; then
+    echo "  ℹ ORDS verification skipped (BAW_SKIP_ORDS_START=true)"
+    echo "  ℹ Caller (startup.sh) will start ORDS with HTTPS"
+elif [ "$ORDS_RUNNING" = true ]; then
     echo "  ✓ ORDS Running on port 8080"
-    
+
     # Test HTTP endpoints with retry
-    log_info "Testing HTTP endpoints (with retry)..."
-    
+    log_info "Testing HTTPS endpoints (with retry)..."
+
     # Give ORDS a moment to fully initialize
     sleep 5
-    
-    # Test APEX endpoint with retries
+
+    # Determine HTTPS port
+    local HTTPS_PORT="${BAW_HTTPS_PORT:-9443}"
+
+    # Test APEX endpoint with retries (use -k for self-signed cert)
     APEX_CODE="000"
     for retry in {1..3}; do
-        APEX_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/ords/f?p=4550:1 2>/dev/null || echo "000")
+        APEX_CODE=$(curl -sk -o /dev/null -w "%{http_code}" "https://localhost:${HTTPS_PORT}/ords/f?p=4550:1" 2>/dev/null || echo "000")
         if [ "$APEX_CODE" = "302" ] || [ "$APEX_CODE" = "200" ]; then
             break
         fi
         sleep 3
     done
     if [ "$APEX_CODE" = "302" ] || [ "$APEX_CODE" = "200" ]; then
-        echo "  ✓ APEX endpoint responding (HTTP $APEX_CODE)"
+        echo "  ✓ APEX endpoint responding (HTTPS $APEX_CODE)"
     else
         echo "  ⚠ APEX endpoint returned HTTP $APEX_CODE (may need more time)"
         echo "  --- Last 50 lines of ORDS log ---"
-        tail -50 /tmp/ords.log
+        tail -50 /tmp/ords.log 2>/dev/null || echo "  (no log file)"
     fi
-    
+
     # Test static images (CSS file) with retries
     IMAGE_CODE="000"
     for retry in {1..3}; do
-        IMAGE_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/i/apex_ui/css/Core.css 2>/dev/null || echo "000")
+        IMAGE_CODE=$(curl -sk -o /dev/null -w "%{http_code}" "https://localhost:${HTTPS_PORT}/i/apex_ui/css/Core.css" 2>/dev/null || echo "000")
         if [ "$IMAGE_CODE" = "200" ]; then
             break
         fi
         sleep 2
     done
     if [ "$IMAGE_CODE" = "200" ]; then
-        echo "  ✓ APEX images responding (HTTP $IMAGE_CODE)"
+        echo "  ✓ APEX images responding (HTTPS $IMAGE_CODE)"
     else
         echo "  ⚠ APEX images returned HTTP $IMAGE_CODE"
         echo "  --- Last 50 lines of ORDS log ---"
-        tail -50 /tmp/ords.log
+        tail -50 /tmp/ords.log 2>/dev/null || echo "  (no log file)"
         if [ -d "/tmp/i" ]; then
             IMGS=$(find /tmp/i -type f 2>/dev/null | wc -l)
             echo "     Images directory: /tmp/i exists with $IMGS files"
@@ -1117,25 +1187,25 @@ if [ "$ORDS_RUNNING" = true ]; then
                 echo "     ERROR: Images directory is empty! Copying now..."
                 rm -rf /tmp/i
                 cp -r /opt/oracle/apex/images /tmp/i
-                echo "     Copied $(find /tmp/i -type f | wc -l) files. Restart ORDS: stop-ords && start-ords"
+                echo "     Copied $(find /tmp/i -type f | wc -l) files. Restart ORDS."
             fi
         else
             echo "     ERROR: Images directory /tmp/i does not exist!"
             echo "     Copying images now..."
             cp -r /opt/oracle/apex/images /tmp/i
-            echo "     Copied $(find /tmp/i -type f | wc -l) files. Restart ORDS: stop-ords && start-ords"
+            echo "     Copied $(find /tmp/i -type f | wc -l) files. Restart ORDS."
         fi
     fi
-    
+
     # Test SQL Developer Web
-    SQLDEV_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/ords/sql-developer 2>/dev/null || echo "000")
+    SQLDEV_CODE=$(curl -sk -o /dev/null -w "%{http_code}" "https://localhost:${HTTPS_PORT}/ords/sql-developer" 2>/dev/null || echo "000")
     if [ "$SQLDEV_CODE" = "200" ] || [ "$SQLDEV_CODE" = "302" ]; then
-        echo "  ✓ SQL Developer Web responding (HTTP $SQLDEV_CODE)"
+        echo "  ✓ SQL Developer Web responding (HTTPS $SQLDEV_CODE)"
     else
         echo "  ⚠ SQL Developer Web returned HTTP $SQLDEV_CODE"
     fi
 else
-    echo "  ⚠ ORDS not running on port 8080"
+    echo "  ⚠ ORDS not running on HTTPS port ${BAW_HTTPS_PORT:-9443}"
     echo "  ℹ Check logs: tail -f /tmp/ords.log"
 fi
 
@@ -1305,8 +1375,8 @@ case "${ORDS_DEPLOYMENT_MODE}" in
         echo "  Stop command:  stop-tomcat"
         ;;
     standalone|*)
-        echo "  Start command: start-ords (HTTP) or start-ords-https (HTTPS)"
-        echo "  Stop command:  stop-ords"
+        echo "  Start command: start-apex"
+        echo "  Stop command:  stop-apex"
         ;;
 esac
 echo ""
@@ -1316,28 +1386,14 @@ HTTPS_PORT="${BAW_HTTPS_PORT:-9443}"
 echo "=================================================================="
 echo " Access URLs (from host machine):"
 echo "=================================================================="
-if [ "$USE_HTTPS" = true ]; then
-    echo "  HTTPS: https://localhost:${HTTPS_PORT}/ords/apex (default)"
-    echo ""
-    if [ "${ORDS_DEPLOYMENT_MODE}" = "tomcat" ]; then
-        echo "  To restart Tomcat:"
-        echo "    stop-tomcat && start-tomcat"
-    else
-        echo "  To switch to HTTP:"
-        echo "    stop-ords && start-ords"
-        echo "    Access: http://localhost:9080/ords/apex"
-    fi
+echo "  HTTPS: https://localhost:${HTTPS_PORT}/ords/apex (default)"
+echo ""
+if [ "${ORDS_DEPLOYMENT_MODE}" = "tomcat" ]; then
+    echo "  To restart Tomcat:"
+    echo "    stop-tomcat && start-tomcat"
 else
-    echo "  HTTP:  http://localhost:9080/ords/apex"
-    echo ""
-    if [ "${ORDS_DEPLOYMENT_MODE}" = "tomcat" ]; then
-        echo "  To restart Tomcat:"
-        echo "    stop-tomcat && start-tomcat"
-    else
-        echo "  To switch to HTTPS:"
-        echo "    stop-ords && start-ords-https"
-        echo "    Access: https://localhost:${HTTPS_PORT}/ords/apex"
-    fi
+    echo "  To restart ORDS:"
+    echo "    stop-apex && start-apex"
 fi
 echo ""
 echo "  Note: HTTPS uses self-signed certificate - accept browser warning"

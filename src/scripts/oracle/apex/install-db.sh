@@ -11,11 +11,21 @@ set -e
 
 export TERM="${TERM:-xterm}"
 
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+# With compliant passwords (only safe special characters: _ - . # ! + =),
+# no escaping is needed. The passwords work as-is in all contexts.
+# See: docs/PASSWORD_REQUIREMENTS.md
+
 ################################################################################
-# LOGGING SETUP
+# LOGGING SETUP (colors stripped from file)
 ################################################################################
 INSTALL_LOG="/tmp/apex_db_install.log"
-exec > >(tee -a "${INSTALL_LOG}") 2>&1
+# tee to terminal with colors, strip ANSI codes for log file
+exec > >(while IFS= read -r line; do
+    echo "$line"
+    echo "$line" | sed 's/\x1b\[[0-9;]*m//g' >> "${INSTALL_LOG}"
+done) 2>&1
 echo ""
 echo "================================================================================"
 echo " APEX Database Installation Log Started: $(date '+%Y-%m-%d %H:%M:%S')"
@@ -39,6 +49,66 @@ log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_step() { echo -e "${CYAN}[STEP]${NC} $1"; }
 
 ################################################################################
+# Load secrets from Podman secrets (if available)
+################################################################################
+SECRET_PREFIX="apex-dev"
+
+read_secret() {
+    local name="$1"
+    local path="/run/secrets/${SECRET_PREFIX}_${name}"
+    if [ -f "$path" ]; then
+        cat "$path"
+    else
+        echo ""
+    fi
+}
+
+# Try to load secrets from /run/secrets/ first, fall back to environment variables
+log_info "Loading secrets..."
+
+# Database password - try secret first, then ORACLE_PWD
+_SECRET_DB_PASS=$(read_secret "db_password")
+if [ -n "$_SECRET_DB_PASS" ]; then
+    ORACLE_PWD="$_SECRET_DB_PASS"
+    log_info "Loaded db_password from secrets"
+fi
+
+# APEX admin password
+_SECRET_APEX_PASS=$(read_secret "apex_admin_password")
+if [ -n "$_SECRET_APEX_PASS" ]; then
+    BAW_APEX_ADMIN_PASSWORD="$_SECRET_APEX_PASS"
+    log_info "Loaded apex_admin_password from secrets"
+fi
+
+# Dev password
+_SECRET_DEV_PASS=$(read_secret "dev_password")
+if [ -n "$_SECRET_DEV_PASS" ]; then
+    BAW_DEV_PASSWORD="$_SECRET_DEV_PASS"
+    log_info "Loaded dev_password from secrets"
+fi
+
+# Workspace password
+_SECRET_WS_PASS=$(read_secret "workspace_password")
+if [ -n "$_SECRET_WS_PASS" ]; then
+    BAW_WORKSPACE_PASSWORD="$_SECRET_WS_PASS"
+    log_info "Loaded workspace_password from secrets"
+fi
+
+# LIB password
+_SECRET_LIB_PASS=$(read_secret "lib_password")
+if [ -n "$_SECRET_LIB_PASS" ]; then
+    BAW_LIB_PASSWORD="$_SECRET_LIB_PASS"
+    log_info "Loaded lib_password from secrets"
+fi
+
+# LIB_LOG password
+_SECRET_LIB_LOG_PASS=$(read_secret "lib_log_password")
+if [ -n "$_SECRET_LIB_LOG_PASS" ]; then
+    BAW_LIB_LOG_PASSWORD="$_SECRET_LIB_LOG_PASS"
+    log_info "Loaded lib_log_password from secrets"
+fi
+
+################################################################################
 # Configuration from environment variables
 ################################################################################
 DB_SID="${ORACLE_SID:-FREE}"
@@ -55,16 +125,23 @@ DEV_EMAIL="${BAW_DEV_EMAIL:-}"
 DEV_PASSWORD="${BAW_DEV_PASSWORD:-}"
 
 # Custom schema settings
-WORKSPACE_SCHEMA="${BAW_WORKSPACE_SCHEMA:-DEV_WORKSPACE}"
+WORKSPACE_SCHEMA="${BAW_WORKSPACE_SCHEMA:-CENTRAL}"
 WORKSPACE_PASSWORD="${BAW_WORKSPACE_PASSWORD:-${DEV_PASSWORD:-${ORACLE_PWD}}}"
 LIB_PASSWORD="${BAW_LIB_PASSWORD:-${ORACLE_PWD}}"
 LIB_LOG_PASSWORD="${BAW_LIB_LOG_PASSWORD:-${ORACLE_PWD}}"
 
 # Validate critical settings
 if [ -z "$SYS_PASSWORD" ]; then
-    log_error "ORACLE_PWD is not set!"
+    log_error "ORACLE_PWD is not set and db_password secret not found!"
     exit 1
 fi
+
+# With compliant passwords, use directly (no escaping needed)
+SQL_APEX_PASSWORD="$APEX_PASSWORD"
+SQL_DEV_PASSWORD="$DEV_PASSWORD"
+SQL_WORKSPACE_PASSWORD="$WORKSPACE_PASSWORD"
+SQL_LIB_PASSWORD="$LIB_PASSWORD"
+SQL_LIB_LOG_PASSWORD="$LIB_LOG_PASSWORD"
 
 log_info "Starting APEX installation in database container..."
 log_info "Database SID: ${DB_SID}, PDB: ${DB_SERVICE}"
@@ -347,7 +424,7 @@ BEGIN
     APEX_UTIL.CREATE_USER(
         p_user_name => '${APEX_ADMIN_USERNAME}',
         p_email_address => '${APEX_EMAIL}',
-        p_web_password => '${APEX_PASSWORD}',
+        p_web_password => '${SQL_APEX_PASSWORD}',
         p_developer_privs => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
         p_change_password_on_first_use => 'N'
     );
@@ -359,7 +436,7 @@ END;
 
 -- Unlock APEX accounts
 ALTER USER APEX_PUBLIC_USER ACCOUNT UNLOCK;
-ALTER USER APEX_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD}";
+ALTER USER APEX_PUBLIC_USER IDENTIFIED BY "${SQL_APEX_PASSWORD}";
 ALTER USER APEX_PUBLIC_ROUTER ACCOUNT UNLOCK;
 
 BEGIN
@@ -379,7 +456,21 @@ log_success "APEX admin configured: ${APEX_ADMIN_USERNAME}"
 ################################################################################
 # STEP 5: Create Developer Workspace (if configured)
 ################################################################################
-if [ -n "$DEV_WORKSPACE" ] && [ -n "$DEV_USERNAME" ] && [ -n "$DEV_EMAIL" ] && [ -n "$DEV_PASSWORD" ]; then
+# Check if any dev workspace settings are configured
+if [ -n "$DEV_WORKSPACE" ] || [ -n "$DEV_USERNAME" ] || [ -n "$DEV_EMAIL" ] || [ -n "$DEV_PASSWORD" ]; then
+    # Validate all required settings are present
+    MISSING_SETTINGS=""
+    [ -z "$DEV_WORKSPACE" ] && MISSING_SETTINGS="${MISSING_SETTINGS} DEV_WORKSPACE(oracle_workspace_name)"
+    [ -z "$DEV_USERNAME" ] && MISSING_SETTINGS="${MISSING_SETTINGS} DEV_USERNAME(oracle_dev_username)"
+    [ -z "$DEV_EMAIL" ] && MISSING_SETTINGS="${MISSING_SETTINGS} DEV_EMAIL(oracle_apex_dev_email)"
+    [ -z "$DEV_PASSWORD" ] && MISSING_SETTINGS="${MISSING_SETTINGS} DEV_PASSWORD(oracle_dev_password)"
+
+    if [ -n "$MISSING_SETTINGS" ]; then
+        log_error "Step 5: Developer workspace partially configured but missing:${MISSING_SETTINGS}"
+        log_error "Add the missing secrets to Bitwarden or set all to empty to skip workspace creation"
+        exit 1
+    fi
+
     log_info "Step 5: Creating developer workspace ${DEV_WORKSPACE}..."
 
     # Create Oracle schema for workspace
@@ -393,7 +484,7 @@ BEGIN
     SELECT COUNT(*) INTO v_user_exists FROM dba_users WHERE username = UPPER('${DEV_WORKSPACE}');
 
     IF v_user_exists = 0 THEN
-        EXECUTE IMMEDIATE 'CREATE USER ${DEV_WORKSPACE} IDENTIFIED BY "${WORKSPACE_PASSWORD}"';
+        EXECUTE IMMEDIATE 'CREATE USER ${DEV_WORKSPACE} IDENTIFIED BY "${SQL_WORKSPACE_PASSWORD}"';
         EXECUTE IMMEDIATE 'GRANT CONNECT, RESOURCE TO ${DEV_WORKSPACE}';
         EXECUTE IMMEDIATE 'GRANT CREATE VIEW TO ${DEV_WORKSPACE}';
         EXECUTE IMMEDIATE 'GRANT CREATE SYNONYM TO ${DEV_WORKSPACE}';
@@ -470,7 +561,7 @@ BEGIN
     APEX_UTIL.CREATE_USER(
         p_user_name                    => UPPER('${DEV_USERNAME}'),
         p_email_address                => '${DEV_EMAIL}',
-        p_web_password                 => '${DEV_PASSWORD}',
+        p_web_password                 => '${SQL_DEV_PASSWORD}',
         p_developer_privs              => 'ADMIN:CREATE:DATA_LOADER:EDIT:HELP:MONITOR:SQL',
         p_default_schema               => UPPER('${DEV_WORKSPACE}'),
         p_change_password_on_first_use => 'N',
@@ -515,10 +606,10 @@ DECLARE
 BEGIN
     SELECT COUNT(*) INTO l_user_exists FROM dba_users WHERE username = 'APEX_LISTENER';
     IF l_user_exists = 0 THEN
-        EXECUTE IMMEDIATE 'CREATE USER APEX_LISTENER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
+        EXECUTE IMMEDIATE 'CREATE USER APEX_LISTENER IDENTIFIED BY "${SQL_APEX_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
         DBMS_OUTPUT.PUT_LINE('APEX_LISTENER created');
     ELSE
-        EXECUTE IMMEDIATE 'ALTER USER APEX_LISTENER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK';
+        EXECUTE IMMEDIATE 'ALTER USER APEX_LISTENER IDENTIFIED BY "${SQL_APEX_PASSWORD}" ACCOUNT UNLOCK';
         DBMS_OUTPUT.PUT_LINE('APEX_LISTENER updated');
     END IF;
 END;
@@ -530,10 +621,10 @@ DECLARE
 BEGIN
     SELECT COUNT(*) INTO l_user_exists FROM dba_users WHERE username = 'APEX_REST_PUBLIC_USER';
     IF l_user_exists = 0 THEN
-        EXECUTE IMMEDIATE 'CREATE USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
+        EXECUTE IMMEDIATE 'CREATE USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${SQL_APEX_PASSWORD}" ACCOUNT UNLOCK DEFAULT TABLESPACE APEX TEMPORARY TABLESPACE TEMP';
         DBMS_OUTPUT.PUT_LINE('APEX_REST_PUBLIC_USER created');
     ELSE
-        EXECUTE IMMEDIATE 'ALTER USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${APEX_PASSWORD}" ACCOUNT UNLOCK';
+        EXECUTE IMMEDIATE 'ALTER USER APEX_REST_PUBLIC_USER IDENTIFIED BY "${SQL_APEX_PASSWORD}" ACCOUNT UNLOCK';
         DBMS_OUTPUT.PUT_LINE('APEX_REST_PUBLIC_USER updated');
     END IF;
 END;
@@ -577,7 +668,25 @@ if [ -f "$CUSTOM_SCHEMA_SCRIPT" ]; then
     export SQL_TOOL
     export LOADJAVA_CMD
     export ORACLE_HOME="${ORACLE_HOME:-/opt/oracle/product/23ai/dbhomeFree}"
+    export ORACLE_SID="${ORACLE_SID:-FREE}"
     export SQL_DIR
+    # Export password variables for sync_system_password function
+    # Use existing BAW_ variables from docker-compose environment, fallback to SYS_PASSWORD
+    export BAW_DB_PASSWORD="${BAW_DB_PASSWORD:-${SYS_PASSWORD}}"
+    export DB_PASSWORD="${BAW_DB_PASSWORD:-${SYS_PASSWORD}}"
+    # IMPORTANT: These passwords come from docker-compose, don't override!
+    # Only use fallbacks if the variable is not already set
+    export BAW_WORKSPACE_PASSWORD="${BAW_WORKSPACE_PASSWORD:-${DEV_PASSWORD:-${SYS_PASSWORD}}}"
+    export BAW_LIB_PASSWORD="${BAW_LIB_PASSWORD:-${SYS_PASSWORD}}"
+    export BAW_LIB_LOG_PASSWORD="${BAW_LIB_LOG_PASSWORD:-${SYS_PASSWORD}}"
+    export BAW_WORKSPACE_SCHEMA="${BAW_WORKSPACE_SCHEMA:-CENTRAL}"
+    export DB_SERVICE="${DB_SERVICE}"
+
+    log_info "Environment for custom schema:"
+    log_info "  ORACLE_SID=$ORACLE_SID"
+    log_info "  ORACLE_HOME=$ORACLE_HOME"
+    log_info "  BAW_WORKSPACE_SCHEMA=$BAW_WORKSPACE_SCHEMA"
+    log_info "  BAW_WORKSPACE_PASSWORD length=${#BAW_WORKSPACE_PASSWORD}"
 
     if bash "$TEMP_SCRIPT"; then
         log_success "Custom schema installation completed"
@@ -601,13 +710,13 @@ echo ""
 echo " APEX Admin:"
 echo "   Workspace: INTERNAL"
 echo "   Username:  ${APEX_ADMIN_USERNAME}"
-echo "   Password:  ${APEX_PASSWORD}"
+echo "   Password:  [SET]"
 echo ""
 if [ -n "$DEV_WORKSPACE" ]; then
     echo " Developer Workspace:"
     echo "   Workspace: ${DEV_WORKSPACE}"
     echo "   Username:  ${DEV_USERNAME}"
-    echo "   Password:  ${DEV_PASSWORD}"
+    echo "   Password:  [SET]"
     echo ""
 fi
 echo " Next: Start ORDS from apex-oracle-server container"

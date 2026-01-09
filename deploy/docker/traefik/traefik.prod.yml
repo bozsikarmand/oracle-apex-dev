@@ -1,0 +1,49 @@
+# Traefik Production Configuration for Oracle APEX
+#
+# Features:
+#   - HTTPS-only (Cloudflare handles external SSL)
+#   - Internal TLS between Cloudflare Tunnel and Traefik
+#   - Dashboard disabled in production
+#   - Strict security headers
+#   - No HTTP listener
+#
+# Architecture:
+#   Cloudflare (public SSL) → cloudflared → Traefik (internal) → ORDS
+
+api:
+  dashboard: false  # Disabled in production
+  insecure: false
+
+entryPoints:
+  # Main HTTPS entry point (Cloudflare Tunnel connects here)
+  websecure:
+    address: ":443"
+    http:
+      tls: {}
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: true
+
+# Logging - production settings
+log:
+  level: WARN
+  format: json
+
+accessLog:
+  format: json
+  filters:
+    statusCodes:
+      - "400-599"
+  fields:
+    headers:
+      names:
+        User-Agent: keep
+        X-Forwarded-For: keep
+        X-Real-IP: keep
+        CF-Connecting-IP: keep
+
+# Health check endpoint
+ping:
+  entryPoint: websecure

@@ -18,19 +18,37 @@ get_timestamp() {
     date '+%Y-%m-%d %H:%M:%S'
 }
 
+# Strip ANSI color codes from text
+strip_colors() {
+    sed 's/\x1b\[[0-9;]*m//g'
+}
+
+# Write to log file without colors (if LOG_FILE is set)
+_write_to_log() {
+    if [ -n "$LOG_FILE" ]; then
+        echo -e "$1" | strip_colors >> "$LOG_FILE"
+    fi
+}
+
 # Log success message
 log_success() {
-    echo -e "${GREEN}✓ $(get_timestamp)${NC} $1"
+    local msg="${GREEN}✓ $(get_timestamp)${NC} $1"
+    echo -e "$msg"
+    _write_to_log "$msg"
 }
 
 # Log error message
 log_error() {
-    echo -e "${RED}✗ $(get_timestamp)${NC} $1" >&2
+    local msg="${RED}✗ $(get_timestamp)${NC} $1"
+    echo -e "$msg" >&2
+    _write_to_log "$msg"
 }
 
 # Log warning message
 log_warning() {
-    echo -e "${YELLOW}⚠ $(get_timestamp)${NC} $1"
+    local msg="${YELLOW}⚠ $(get_timestamp)${NC} $1"
+    echo -e "$msg"
+    _write_to_log "$msg"
 }
 
 # Alias for log_warning
@@ -40,12 +58,16 @@ log_warn() {
 
 # Log info message
 log_info() {
-    echo -e "${BLUE}ℹ $(get_timestamp)${NC} $1"
+    local msg="${BLUE}ℹ $(get_timestamp)${NC} $1"
+    echo -e "$msg"
+    _write_to_log "$msg"
 }
 
 # Log progress message
 log_progress() {
-    echo -e "${CYAN}⏳ $(get_timestamp)${NC} $1"
+    local msg="${CYAN}⏳ $(get_timestamp)${NC} $1"
+    echo -e "$msg"
+    _write_to_log "$msg"
 }
 
 # Log step message (alias for progress)
@@ -55,9 +77,15 @@ log_step() {
 
 # Print section header
 log_section() {
+    local msg="${PURPLE}=== $1 ===${NC}"
     echo ""
-    echo -e "${PURPLE}=== $1 ===${NC}"
+    echo -e "$msg"
     echo ""
+    if [ -n "$LOG_FILE" ]; then
+        echo "" >> "$LOG_FILE"
+        echo -e "$msg" | strip_colors >> "$LOG_FILE"
+        echo "" >> "$LOG_FILE"
+    fi
 }
 
 # Usage in scripts:

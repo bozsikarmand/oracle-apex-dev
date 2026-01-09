@@ -1,0 +1,241 @@
+# Oracle APEX Production Configuration
+#
+# Cloudflare Tunnel + Traefik + Tomcat/ORDS + Oracle DB
+#
+# Architecture:
+#   Internet → Cloudflare (SSL) → cloudflared → Traefik → ORDS/Tomcat → Oracle DB
+#
+# Features:
+#   - No open ports to the internet (Cloudflare Tunnel)
+#   - Traefik handles internal routing and security headers
+#   - All services bind to localhost only
+#   - Tomcat deployment mode for ORDS
+#
+# Usage:
+#   1. Set up Cloudflare Tunnel: cloudflared tunnel create apex-prod
+#   2. Copy tunnel credentials to ./cloudflared/credentials.json
+#   3. Update .env.prod with your settings
+#   4. docker-compose -f docker-compose.prod.yml up -d
+#
+# Prerequisites:
+#   - Cloudflare account with domain (e.g., apex.armands.dev)
+#   - Cloudflare Tunnel token or credentials file
+
+services:
+  # =============================================================================
+  # ORACLE DATABASE
+  # =============================================================================
+  database:
+    image: ${ENV_DB_IMAGE:-container-registry.oracle.com/database/free:latest}
+    container_name: apex-prod-database
+    hostname: oracle-db
+    ports:
+      # No external ports - only accessible within Docker network
+      # Use SSH tunnel for direct DB access if needed
+      - "127.0.0.1:${ENV_DB_PORT:-1521}:1521"
+    secrets:
+      - oracle_pwd
+      - oracle_pwd_privkey
+      - apex_db_password
+      - apex_admin_password
+    environment:
+      - TZ=${ENV_TIME_ZONE:-UTC}
+      - ORACLE_SID=${ENV_DB_SID:-FREE}
+      - ORACLE_PDB=${ENV_DB_SERVICE:-FREEPDB1}
+      - ORACLE_CHARACTERSET=${ENV_DB_CHARACTERSET:-AL32UTF8}
+      # APEX Installation
+      - BAW_APEX_ADMIN_USERNAME=${ENV_APEX_ADMIN_USERNAME:-ADMIN}
+      - BAW_APEX_EMAIL=${ENV_APEX_EMAIL:-admin@example.com}
+      - BAW_INSTALL_APEX=${ENV_INSTALL_APEX:-true}
+      - BAW_INSTALL_CUSTOM_SCHEMA=${ENV_INSTALL_CUSTOM_SCHEMA:-false}
+    volumes:
+      - apex_oracle_data:/opt/oracle/oradata:Z
+      - apex_software:/opt/oracle/apex:z
+      - ../../src/scripts/database/startup:/opt/oracle/scripts/startup:z
+    healthcheck:
+      test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
+      interval: 30s
+      timeout: 30s
+      retries: 10
+      start_period: 300s
+    networks:
+      - apex-internal
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "${ENV_DB_CPU_LIMIT:-4}"
+          memory: "${ENV_DB_MEMORY_LIMIT:-8g}"
+        reservations:
+          cpus: "2"
+          memory: "4g"
+
+  # =============================================================================
+  # ORDS/APEX SERVER (Tomcat)
+  # =============================================================================
+  server:
+    image: apex-oracle-server:${ENV_IMAGE_TAG:-latest}
+    build:
+      context: ../../
+      dockerfile: containers/server/Dockerfile
+      args:
+        # ORDS requires Tomcat 9.x (Jakarta EE incompatibility with Tomcat 10+)
+        OL_VERSION: ${ENV_OL_VERSION:-9}
+        JAVA_VERSION: ${ENV_JAVA_VERSION:-17}
+        SRC_ORACLE_SQLCL: ${ENV_SRC_ORACLE_SQLCL}
+        SRC_ORACLE_APEX: ${ENV_SRC_ORACLE_APEX}
+        SRC_ORACLE_ORDS: ${ENV_SRC_ORACLE_ORDS}
+        SRC_ORACLE_INSTANTCLIENT: ${ENV_SRC_ORACLE_INSTANTCLIENT}
+        INSTALL_APEX: ${ENV_INSTALL_APEX:-true}
+        ORDS_DEPLOYMENT_MODE: tomcat
+    container_name: apex-prod-server
+    hostname: apex-server
+    # No external ports - only Traefik accesses this
+    expose:
+      - "9443"
+      - "3000"
+    depends_on:
+      database:
+        condition: service_healthy
+    secrets:
+      - apex_db_password
+      - apex_admin_password
+      - apex_public_user_password
+      - apex_listener_password
+      - apex_rest_public_user_password
+    environment:
+      - TZ=${ENV_TIME_ZONE:-UTC}
+      - BAW_DB_CONNECT_STRING=oracle-db:1521/${ENV_DB_SERVICE:-FREEPDB1}
+      - BAW_DB_HOST=oracle-db
+      - BAW_DB_PORT=1521
+      - BAW_DB_SERVICE=${ENV_DB_SERVICE:-FREEPDB1}
+      - BAW_DB_USER=${ENV_DB_USER:-system}
+      - BAW_APEX_ADMIN_USERNAME=${ENV_APEX_ADMIN_USERNAME:-ADMIN}
+      - BAW_APEX_EMAIL=${ENV_APEX_EMAIL:-admin@example.com}
+      - BAW_ORDS_DEPLOYMENT_MODE=tomcat
+      - BAW_TOMCAT_VERSION=${ENV_TOMCAT_VERSION:-9.0.113}
+      - BAW_SSL_HOSTNAME=${ENV_DOMAIN:-localhost}
+      - BAW_HTTPS_PORT=9443
+      - BAW_AUTO_INSTALL_APEX_ON_STARTUP=true
+      - BAW_STARTUP_WAIT_FOR_DB=true
+    volumes:
+      - apex_logs:/home/oracle/logs:Z
+      - apex_software:/opt/oracle/apex:z
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "curl", "-fsk", "https://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 600s
+    networks:
+      - apex-internal
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "${ENV_SERVER_CPU_LIMIT:-4}"
+          memory: "${ENV_SERVER_MEMORY_LIMIT:-6g}"
+        reservations:
+          cpus: "1"
+          memory: "2g"
+
+  # =============================================================================
+  # TRAEFIK REVERSE PROXY
+  # =============================================================================
+  traefik:
+    image: docker.io/library/traefik:v3.3.6
+    container_name: apex-prod-traefik
+    hostname: traefik
+    # No external ports - Cloudflare Tunnel connects via Docker network
+    expose:
+      - "443"
+      - "8080"
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      - TZ=${ENV_TIME_ZONE:-UTC}
+    volumes:
+      - ./traefik/traefik.prod.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dynamic.prod.yml:/etc/traefik/dynamic.yml:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - apex-internal
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: "256M"
+
+  # =============================================================================
+  # CLOUDFLARE TUNNEL
+  # =============================================================================
+  # Provides secure tunnel to Cloudflare without opening any ports
+  cloudflared:
+    image: docker.io/cloudflare/cloudflared:latest
+    container_name: apex-prod-tunnel
+    hostname: cloudflared
+    command: tunnel run
+    environment:
+      - TUNNEL_TOKEN=${ENV_CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      traefik:
+        condition: service_healthy
+    networks:
+      - apex-internal
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "128M"
+
+networks:
+  apex-internal:
+    name: apex-prod-network
+    driver: bridge
+    internal: false  # Allow outbound for Cloudflare Tunnel
+
+volumes:
+  apex_oracle_data:
+    name: apex-prod-oracle-data
+  apex_software:
+    name: apex-prod-software
+  apex_logs:
+    name: apex-prod-logs
+
+secrets:
+  # Oracle Database encrypted password (official Oracle image requirement)
+  oracle_pwd:
+    external: true
+    name: apex-prod_oracle_pwd
+  oracle_pwd_privkey:
+    external: true
+    name: apex-prod_oracle_pwd_privkey
+  # Application secrets
+  apex_db_password:
+    external: true
+    name: apex-prod_db_password
+  apex_admin_password:
+    external: true
+    name: apex-prod_apex_admin_password
+  apex_public_user_password:
+    external: true
+    name: apex-prod_apex_public_user_password
+  apex_listener_password:
+    external: true
+    name: apex-prod_apex_listener_password
+  apex_rest_public_user_password:
+    external: true
+    name: apex-prod_apex_rest_public_user_password

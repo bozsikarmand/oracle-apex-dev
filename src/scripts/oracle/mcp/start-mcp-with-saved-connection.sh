@@ -14,12 +14,13 @@ echo "Starting SQLcl MCP Server with saved connection..."
 echo "Connection: baw-ai-conn"
 
 # Start SQLcl MCP server
-cd /opt/oracle/sqlcl/bin
+cd /opt/oracle/sqlcl/bin || exit 1
 
 # Export required environment variables
 export ORACLE_HOME=/opt/oracle/instantclient
 export LD_LIBRARY_PATH=/opt/oracle/instantclient:$LD_LIBRARY_PATH
-export JAVA_HOME=$(readlink -f /usr/bin/java | sed 's:/bin/java::')
+JAVA_HOME=$(readlink -f /usr/bin/java | sed 's:/bin/java::')
+export JAVA_HOME
 
 # Start MCP server with saved connection
 ./sql -mcp baw-ai-conn

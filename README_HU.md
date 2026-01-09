@@ -46,14 +46,30 @@ Ez a környezet kifejezetten **PL/SQL fejlesztők**, **APEX építők**, **adatb
 <br>
 
 ## Főbb jellemzők
+
+### Alapplatform
 - Oracle Database 26ai Free, előre konfigurálva helyi fejlesztéshez
 - APEX 24.2 + ORDS 25.4 teljesen integrálva és használatra készen
 - SQLcl & SQL*Plus szkripteléshez, laborokhoz és automatizáláshoz
 - Tiszta Docker Compose beállítás (Adatbázis + Menedzsment Szerver)
 - Kompatibilis Linux, macOS (Intel/ARM) és Windows WSL2 rendszerekkel
-- Egyszerű környezeti változók és port leképezés a könnyű konfigurációhoz
-- Beépített szkriptek APEX telepítéshez, állapotellenőrzésekhez és segédprogramokhoz
-- Fejlesztőbarát struktúra, ideális képzésekhez, bemutatókhoz és workshopokhoz
+
+### Biztonság és titkosítás-kezelés
+- **Többszolgáltatós titkosítás-kezelés**: Bitwarden, Vaultwarden, Infisical vagy manuális bevitel
+- **Podman secrets integráció** biztonságos hitelesítő adatok tárolásához
+- **Biztonságos jelszó generátor** konfigurálható szabályokkal
+- **Kontextus-függő jelszó escape-elés** (URL, SQL, XML, Shell, JDBC)
+
+### AI és automatizálás
+- **MCP (Model Context Protocol) szerver** AI/LLM adatbázis-hozzáféréshez (stdio-alapú, docker exec-en keresztül)
+- **Claude Code integráció** egyéni skill-ekkel és ágensekkel
+- Előre elkészített ágensek biztonsági audithoz és PL/SQL optimalizáláshoz
+
+### Telepítési opciók
+- **Standalone ORDS** beépített Jetty szerverrel
+- **Tomcat telepítési mód** HTTPS-sel a 9443-as porton
+- Kétfázisú APEX telepítés (adatbázis + szerver konténerek)
+- Automatikus állapotfigyelés a 3000-es porton
 
 <br>
 
@@ -97,12 +113,15 @@ Ez a környezet kifejezetten **PL/SQL fejlesztők**, **APEX építők**, **adatb
 
 ### Hálózati és portkövetelmények
 
-| Port | Szolgáltatás | Protokoll |
-|------|--------------|-----------|
-| 3000 | BAW Menedzsment Szerver | HTTP |
-| 8080 / 8443 | ORDS és APEX web elérés | HTTP |
-| 1521 | Oracle Database Listener | TCP |
-| 5500 | Enterprise Manager (opcionális) | HTTP |
+| Port | Szolgáltatás | Protokoll | Leírás |
+|------|--------------|-----------|--------|
+| 80   | Reverse Proxy HTTP | HTTP | Átirányítás HTTPS-re |
+| 443  | Reverse Proxy HTTPS | HTTPS | Megbízható HTTPS (Traefik/Caddy/NPM) |
+| 1521 | Oracle Database Listener | TCP | Adatbázis kapcsolatok |
+| 3000 | Health Server | HTTPS | Konténer állapotellenőrzés |
+| 5500 | Enterprise Manager Express | HTTPS | Adatbázis adminisztráció (opcionális) |
+| 8080 | Traefik Dashboard | HTTP | Traefik admin (Traefik használatakor) |
+| 9443 | ORDS/APEX | HTTPS | Közvetlen APEX hozzáférés (önaláírt) |
 
 <br>
 
@@ -119,6 +138,52 @@ Ez a környezet kifejezetten **PL/SQL fejlesztők**, **APEX építők**, **adatb
 
 <br>
 
+### 🔐 Biztonsági beállítás (KÖTELEZŐ ELSŐ LÉPÉS)
+
+#### A opció: Titkosítás-szolgáltató használata (Ajánlott)
+
+```bash
+# Beállítás Bitwarden Secrets Manager-rel
+./src/scripts/setup/setup-bitwarden.sh
+
+# Vagy Infisical-lal
+./src/scripts/setup/setup-infisical.sh
+
+# Vagy manuális bevitel (interaktív)
+ENV_SECRETS_PROVIDER=manual ./install.sh
+```
+
+#### B opció: Manuális konfiguráció
+
+```bash
+# 1. Példa környezeti fájl másolása
+cp .env.example .env
+
+# 2. Biztonságos jelszavak generálása
+./src/scripts/secrets/generate-safe-password.sh 20
+
+# 3. .env szerkesztése
+nano .env
+```
+
+#### Támogatott titkosítás-szolgáltatók
+
+| Szolgáltató | Típus | Beállítás |
+|-------------|-------|-----------|
+| **Bitwarden** | Felhő | `setup-bitwarden.sh` |
+| **Vaultwarden** | Saját szerver | `setup-bitwarden.sh` egyéni URL-lel |
+| **Infisical** | Felhő/Saját | `setup-infisical.sh` |
+| **Manual** | Interaktív | Jelszavak bekérése egyenként |
+| **Podman Secrets** | Konténer natív | Automatikus Podman-nel |
+
+**Jelszó követelmények:**
+- Hossz: 12-30 karakter
+- Tartalmaznia kell: nagybetű, kisbetű, szám, speciális karakter
+- Tiltott karakterek: `! # @ $ % ^ & * ( ) [ ] { } | \ ; : ' " < > , . ? /`
+- Használd a `generate-safe-password.sh` scriptet megfelelő jelszavak generálásához
+
+<br>
+
 ### 📦 Telepítés
 
 #### 1. lépés: Repository klónozása
@@ -126,29 +191,6 @@ Ez a környezet kifejezetten **PL/SQL fejlesztők**, **APEX építők**, **adatb
 ```bash
 git clone https://github.com/bozsikarmand/oracle-apex-dev.git
 cd oracle-apex-dev
-```
-
-<br>
-
-#### 2. lépés: Környezet konfigurálása
-
-```bash
-cp .env.example .env
-chmod 600 .env
-```
-
-Szerkeszd a `.env` fájlt és állítsd be a szükséges paramétereket:
-
-```bash
-# Feltétlenül szükséges
-ENV_DB_PASSWORD=BiztonsagosJelszo123!
-ENV_DB_SID=FREE
-ENV_DB_SERVICE=FREEPDB1
-
-# APEX használata esetén szükséges
-ENV_APEX_ADMIN_PASSWORD=APEXJelszo123
-ENV_APEX_ADMIN_USERNAME=ADMIN
-ENV_APEX_EMAIL=email@pelda.hu
 ```
 
 <br>
@@ -199,8 +241,8 @@ docker ps
 # Adatbázis naplók figyelése (várj a "DATABASE IS READY TO USE!" üzenetre)
 docker logs -f apex-oracle-database
 
-# Egészség végpont tesztelése
-curl http://localhost:3000/health
+# Egészség végpont tesztelése (HTTPS)
+curl -k https://localhost:3000/health
 ```
 
 <br>
@@ -219,10 +261,61 @@ cp .env.example .env
 
 # 3. Ellenőrzés
 docker ps
-curl http://localhost:3000/health
+curl -k https://localhost:3000/health
 
 # 4. Csatlakozás
 docker exec -it apex-oracle-server sqlcl
+```
+
+<br>
+
+## Reverse Proxy (Megbízható HTTPS)
+
+A reverse proxy **alapértelmezetten be van építve** és **megbízható HTTPS tanúsítványokat** biztosít localhost-hoz anélkül, hogy bármit telepítenél a gazdagépedre.
+
+### Elérhető proxy-k
+
+| Proxy | Legjobb | Admin URL |
+|-------|---------|-----------|
+| **Traefik** (alapértelmezett) | Enterprise, Docker/K8s, auto-discovery | http://localhost:8080/dashboard/ |
+| **Caddy** | Egyszerű localhost fejlesztés | - |
+| **Nginx Proxy Manager** | Vizuális konfiguráció Web UI-n | http://localhost:81 |
+
+### Előnyök
+
+- **Nincs böngésző figyelmeztetés** - Minden proxy megbízható tanúsítványokat generál localhost-hoz
+- **Nincs gazdagép módosítás** - Minden konténerekben fut
+- **Automatikus tanúsítványkezelés** - A tanúsítványok automatikusan generálódnak és megújulnak
+
+### Hozzáférési URL-ek (minden proxy)
+
+| URL | Leírás |
+|-----|--------|
+| https://localhost/ords/apex | **Elsődleges** - Megbízható HTTPS (nincs böngésző figyelmeztetés) |
+| https://apex.localhost/ords/apex | Alternatív domain |
+| https://localhost:9443/ords/apex | Közvetlen hozzáférés (önaláírt, proxy megkerülésével) |
+
+### Konfiguráció
+
+Proxy beállítások a `.env`-ben:
+```bash
+ENV_PROXY_TYPE=traefik      # Opciók: traefik, caddy, npm
+ENV_PROXY_HTTP_PORT=80      # HTTP port (átirányít HTTPS-re)
+ENV_PROXY_HTTPS_PORT=443    # HTTPS port (megbízható tanúsítvány)
+ENV_PROXY_ADMIN_PORT=8080   # Admin port (Traefik: 8080, NPM: 81)
+```
+
+### Proxy váltás
+
+```bash
+# Traefik használata (alapértelmezett)
+podman-compose up -d
+
+# Caddy használata
+podman-compose -f docker-compose.yml -f docker-compose.caddy.yml up -d
+
+# Nginx Proxy Manager használata
+podman-compose -f docker-compose.yml -f docker-compose.npm.yml up -d
 ```
 
 <br>
@@ -248,8 +341,63 @@ A környezet két fő konténerizált szolgáltatásból áll:
 |-----------|-----------|
 | Alap image | Oracle Linux 9 |
 | Konténer név | `apex-oracle-server` |
-| Port | 3000 (Állapotellenőrzés) |
-| Integrációk | Oracle SQLcl, Oracle APEX, Oracle Instant Client |
+| Portok | 3000 (Health/HTTPS), 9443 (HTTPS/APEX) |
+| Hálózat | 192.168.1.120 |
+| Erőforrások | CPU: 3 mag, Memória: 4GB |
+| Integrációk | Oracle SQLcl 25.4, ORDS 25.4 Tomcat-en, Oracle Instant Client 23.7, MCP szerver |
+
+<br>
+
+## MCP (Model Context Protocol) Integráció
+
+A környezet tartalmaz egy MCP szervert AI/LLM adatbázis-hozzáféréshez **stdio**-n keresztül (stdin/stdout docker exec-en át - nincs szükség hálózati portra).
+
+### Funkciók
+- SQLcl-alapú MCP szerver a SQLcl 25.x+ beépített MCP támogatásával
+- AI asszisztensek (Claude, stb.) számára Oracle adatbázis lekérdezés
+- AI-támogatott PL/SQL fejlesztés és adatbázis elemzés
+
+### Használat
+
+```bash
+# MCP szerver manuális indítása
+docker exec -it apex-oracle-server /usr/baw/scripts/oracle/mcp/start.sh
+```
+
+### Claude Code Konfiguráció
+
+Add hozzá a Claude Code MCP beállításokhoz:
+```json
+{
+  "mcpServers": {
+    "oracle-apex": {
+      "command": "docker",
+      "args": ["exec", "-i", "apex-oracle-server", "/usr/baw/scripts/oracle/mcp/start.sh"]
+    }
+  }
+}
+```
+
+<br>
+
+## Claude Code Integráció
+
+A projekt tartalmaz egyéni skill-eket és ágenseket Claude Code-hoz.
+
+### Elérhető Skill-ek
+
+| Skill | Parancs | Leírás |
+|-------|---------|--------|
+| Konténer kezelés | `/container:dev` | Indítás, leállítás, újraindítás, naplók, státusz |
+| Titkosítás beállítás | `/secrets:setup` | Titkosítás-szolgáltató konfigurálása |
+
+### Egyéni Ágensek
+
+| Ágens | Cél |
+|-------|-----|
+| `apex-security-auditor` | Biztonsági audit APEX alkalmazásokhoz és PL/SQL-hez |
+| `oracle-plsql-optimizer` | Teljesítmény optimalizálás Oracle/PL/SQL-hez |
+| `password-security-agent` | Jelszó escape-elés és validálás |
 
 <br>
 
@@ -283,17 +431,59 @@ A környezet két fő konténerizált szolgáltatásból áll:
 
 ## Beépített eszközök és szkriptek
 
+**Konténer útvonal struktúra:**
+```
+/usr/baw/scripts/
+├── backbone/
+│   ├── utils/                    # Megosztott segédprogramok
+│   │   ├── colors.sh             # Szín definíciók
+│   │   ├── logging.sh            # Naplózási funkciók
+│   │   ├── password-escape.sh    # URL, SQL, XML, shell escape-elés
+│   │   └── generate-safe-password.sh
+│   └── build/
+│       └── startup.sh            # Konténer indítás
+│
+├── cli/                          # CLI eszközök
+│   ├── sqlcl-connect.sh          # SQLcl kapcsolat
+│   └── sqlplus-connect.sh        # SQL*Plus kapcsolat
+│
+├── oracle/
+│   ├── admin/                    # Adminisztrációs eszközök
+│   │   ├── healthcheck.sh        # Állapotellenőrzés
+│   │   └── setup-ssl.sh          # SSL tanúsítvány beállítás
+│   ├── apex/                     # APEX kezelés
+│   │   ├── install-db.sh         # APEX telepítés (DB konténer)
+│   │   ├── install-ords.sh       # ORDS telepítés (szerver konténer)
+│   │   ├── start.sh              # ORDS indítás
+│   │   └── stop.sh               # ORDS leállítás
+│   └── mcp/                      # Model Context Protocol
+│       ├── start.sh              # MCP szerver indítás
+│       └── setup-saved-connection.sh
+│
+├── secrets/                      # Titkosítás-kezelés
+│   ├── provider-interface.sh     # Egységes titkosítás betöltő
+│   ├── validate-password.sh      # Jelszó validálás
+│   ├── generate-safe-password.sh # Biztonságos jelszó generátor
+│   └── providers/
+│       ├── bitwarden.sh          # Bitwarden szolgáltató
+│       ├── infisical.sh          # Infisical szolgáltató
+│       └── manual.sh             # Manuális bevitel
+│
+└── setup/                        # Környezet beállítás
+    ├── setup-bitwarden.sh        # Bitwarden konfiguráció
+    └── setup-infisical.sh        # Infisical konfiguráció
+```
+
 **Parancs aliasok:**
 
-| Parancs | Cél szkript | Funkció |
-|---------|-------------|---------|
-| `sqlcl` | `/usr/baw/scripts/cli/sqlcl-connect.sh` | Csatlakozás SQLcl-lel |
-| `sqlplus` | `/usr/baw/scripts/cli/sqlplus-connect.sh` | Csatlakozás SQL*Plus-szal |
-| `healthcheck` | `/usr/baw/scripts/oracle/admin/healthcheck.sh` | Állapotellenőrzés |
-| `install-apex` | `/usr/baw/scripts/oracle/apex/install.sh` | APEX telepítése |
-| `uninstall-apex` | `/usr/baw/scripts/oracle/apex/uninstall.sh` | APEX eltávolítása |
-| `start-apex` | `/usr/baw/scripts/oracle/apex/start.sh` | ORDS indítása |
-| `stop-apex` | `/usr/baw/scripts/oracle/apex/stop.sh` | ORDS leállítása |
+| Parancs | Funkció |
+|---------|---------|
+| `sqlcl` | Csatlakozás adatbázishoz SQLcl-lel |
+| `sqlplus` | Csatlakozás adatbázishoz SQL*Plus-szal |
+| `healthcheck` | Átfogó állapotellenőrzés futtatása |
+| `install-apex` | APEX és ORDS telepítése |
+| `start-apex` / `stop-apex` | ORDS indítás/leállítás |
+| `commands` | Elérhető parancsok listázása |
 
 <br>
 
@@ -301,8 +491,42 @@ A környezet két fő konténerizált szolgáltatásból áll:
 
 | Verzió | Dátum | Típus | Leírás |
 |--------|-------|-------|--------|
-| v1.0.1 | 2025-12-01 | Javítás | Docker build folyamat javítása automatikus Oracle Client letöltéssel. |
-| v1.0.0 | 2025-11-30 | Kiadás | **Alapító kiadás** - Oracle 26ai Free, APEX 24.2, ORDS 25.4, SQLcl, Docker Compose beállítás, alapvető szkriptek és teljes dokumentáció. |
+| v1.2.0 | 2026-01-08 | Funkció | Többszolgáltatós titkosítás-kezelés, MCP integráció, Claude Code skill-ek, Tomcat telepítési mód |
+| v1.1.0 | 2025-12-15 | Funkció | Kétfázisú APEX telepítés, health szerver, jelszó biztonsági eszközök |
+| v1.0.1 | 2025-12-01 | Javítás | Docker build folyamat javítása automatikus Oracle Client letöltéssel |
+| v1.0.0 | 2025-11-30 | Kiadás | **Alapító kiadás** - Oracle 26ai Free, APEX 24.2, ORDS 25.4, SQLcl, Docker Compose |
+
+<br>
+
+### [v1.2.0] – 2026-01-08
+
+#### Hozzáadva
+- **Titkosítás-kezelő rendszer**: Többszolgáltatós támogatás (Bitwarden, Vaultwarden, Infisical, Manuális, Podman secrets)
+- **MCP (Model Context Protocol)**: AI/LLM adatbázis-hozzáférés stdio-n keresztül (docker exec)
+- **Claude Code Integráció**: Egyéni skill-ek (`/container:dev`, `/secrets:setup`) és ágensek
+- **Tomcat telepítési mód**: ORDS.war Apache Tomcat-en HTTPS-sel (9443-as port)
+- **Jelszó biztonság**: Biztonságos jelszó generátor, kontextus-függő escape-elés (URL, SQL, XML, Shell)
+- **Health szerver**: Dedikált állapot végpont a 3000-es porton
+
+### [v1.1.0] – 2025-12-15
+
+#### Hozzáadva
+- Kétfázisú APEX telepítés (adatbázis + szerver konténerek)
+- Automatikus APEX telepítés indításkor
+- Átfogó állapotellenőrző szkript
+
+### [v1.0.1] – 2025-12-01
+- Docker build folyamat javítása automatikus Oracle Client letöltéssel
+- Banner megjelenítés központosítása
+- Symlink feloldás javítása szkriptekben
+
+### [v1.0.0] – 2025-11-30
+
+#### Hozzáadva
+- Oracle Database 26ai Free konténer image
+- APEX 24.2, ORDS 25.4, SQLcl integráció
+- Docker Compose beállítás (DB + Menedzsment Szerver)
+- Alapvető shell szkriptek és teljes dokumentáció
 
 <br>
 

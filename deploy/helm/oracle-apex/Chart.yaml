@@ -1,0 +1,27 @@
+apiVersion: v2
+name: oracle-apex
+description: Production-ready Oracle APEX deployment with ORDS
+type: application
+version: 1.0.0
+appVersion: "24.2"
+
+keywords:
+  - oracle
+  - apex
+  - ords
+  - database
+  - low-code
+
+home: https://github.com/your-org/oracle-apex-dev
+sources:
+  - https://github.com/your-org/oracle-apex-dev
+
+maintainers:
+  - name: BAW Oracle APEX Team
+    email: admin@example.com
+
+dependencies: []
+
+annotations:
+  category: Database
+  licenses: Apache-2.0

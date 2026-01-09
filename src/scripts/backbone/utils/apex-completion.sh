@@ -10,7 +10,8 @@ _APEX_COMPLETION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 source "$_APEX_COMPLETION_DIR/banner.sh"
 
-# Colors
+# Colors (exported for use in sourced script)
+# shellcheck disable=SC2034
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -23,6 +24,7 @@ NC='\033[0m'
 # Function to display completion message
 display_completion_message() {
     local APEX_ADMIN_USERNAME="${1}"
+    # shellcheck disable=SC2034
     local APEX_PASSWORD="${2}"
     local APEX_EMAIL="${3}"
     local ORDS_PORT="${4:-8080}"
@@ -32,12 +34,13 @@ display_completion_message() {
     echo ""
     echo ""
     
-    # APEX Details Section
+    # APEX Details Section (HTTPS only - port 9443)
+    local https_port="${BAW_HTTPS_PORT:-9443}"
     echo -e "${BOLD}${BLUE}🚀 APEX Details:${NC}"
     echo -e "${DIM}  ─────────────────────────────────────────────────────────────${NC}"
-    echo -e "  ${GREEN}Application Builder:${NC}  http://localhost:${ORDS_PORT}/ords/f?p=4550:1"
-    echo -e "  ${GREEN}SQL Developer Web:${NC}    http://localhost:${ORDS_PORT}/ords/sql-developer"
-    echo -e "  ${GREEN}APEX Admin:${NC}           http://localhost:${ORDS_PORT}/ords/apex_admin"
+    echo -e "  ${GREEN}Application Builder:${NC}  https://localhost:${https_port}/ords/f?p=4550:1"
+    echo -e "  ${GREEN}SQL Developer Web:${NC}    https://localhost:${https_port}/ords/sql-developer"
+    echo -e "  ${GREEN}APEX Admin:${NC}           https://localhost:${https_port}/ords/apex_admin"
     echo ""
     
     # Login Credentials Section
@@ -45,7 +48,7 @@ display_completion_message() {
     echo -e "${DIM}  ─────────────────────────────────────────────────────────────${NC}"
     echo -e "  ${GREEN}Workspace:${NC} ${BOLD}INTERNAL${NC}"
     echo -e "  ${GREEN}Username:${NC}  ${BOLD}${APEX_ADMIN_USERNAME}${NC}"
-    echo -e "  ${GREEN}Password:${NC}  ${BOLD}${APEX_PASSWORD}${NC}"
+    echo -e "  ${GREEN}Password:${NC}  ${BOLD}[SET]${NC}"
     echo -e "  ${GREEN}Email:${NC}     ${BOLD}${APEX_EMAIL}${NC}"
     echo ""
     
@@ -61,10 +64,14 @@ display_completion_message() {
     # Installed Components Section
     echo -e "${BOLD}${BLUE}📦 Installed Components:${NC}"
     echo -e "${DIM}  ─────────────────────────────────────────────────────────────${NC}"
-    local apex_size=$(du -sh /opt/oracle/apex 2>/dev/null | cut -f1 || echo 'N/A')
-    local ords_size=$(du -sh /opt/oracle/ords 2>/dev/null | cut -f1 || echo 'N/A')
-    local images_size=$(du -sh /tmp/i 2>/dev/null | cut -f1 || echo 'N/A')
-    local images_count=$(find /tmp/i -type f 2>/dev/null | wc -l)
+    local apex_size
+    apex_size=$(du -sh /opt/oracle/apex 2>/dev/null | cut -f1 || echo 'N/A')
+    local ords_size
+    ords_size=$(du -sh /opt/oracle/ords 2>/dev/null | cut -f1 || echo 'N/A')
+    local images_size
+    images_size=$(du -sh /tmp/i 2>/dev/null | cut -f1 || echo 'N/A')
+    local images_count
+    images_count=$(find /tmp/i -type f 2>/dev/null | wc -l)
     echo -e "  ${GREEN}APEX:${NC}   /opt/oracle/apex/ ${DIM}[${apex_size}]${NC}"
     echo -e "  ${GREEN}ORDS:${NC}   /opt/oracle/ords/ ${DIM}[${ords_size}]${NC}"
     echo -e "  ${GREEN}Images:${NC} /tmp/i/ ${DIM}[${images_size} - ${images_count} files]${NC}"

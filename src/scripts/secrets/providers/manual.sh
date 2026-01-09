@@ -17,10 +17,21 @@ else
     GREEN='\033[0;32m'
     YELLOW='\033[1;33m'
     BLUE='\033[0;34m'
+    # shellcheck disable=SC2034
     CYAN='\033[0;36m'
+    # shellcheck disable=SC2034
     BOLD='\033[1m'
     NC='\033[0m'
 fi
+
+################################################################################
+# Validate variable name to prevent injection
+# Only allows alphanumeric and underscore, must start with letter or underscore
+################################################################################
+is_valid_var_name() {
+    local name="$1"
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
+}
 
 ################################################################################
 # Prompt for a single password with validation and confirmation
@@ -31,12 +42,18 @@ prompt_password() {
     local password=""
     local password_confirm=""
 
+    # Security: Validate variable name to prevent injection
+    if ! is_valid_var_name "$var_name"; then
+        echo -e "${RED}[ERROR]${NC} Invalid variable name: $var_name"
+        return 1
+    fi
+
     echo ""
     echo -e "${BLUE}$prompt_text${NC}"
 
     while true; do
         # Read password (hidden)
-        read -s -p "Enter password: " password
+        read -r -s -p "Enter password: " password
         echo ""
 
         # Validate password
@@ -47,7 +64,7 @@ prompt_password() {
         fi
 
         # Confirm password
-        read -s -p "Confirm password: " password_confirm
+        read -r -s -p "Confirm password: " password_confirm
         echo ""
 
         if [ "$password" != "$password_confirm" ]; then
@@ -58,8 +75,11 @@ prompt_password() {
         break
     done
 
-    # Export the password
-    eval "export $var_name=\"\$password\""
+    # Export the password safely using printf and declare
+    # This avoids eval and prevents shell injection
+    printf -v "$var_name" '%s' "$password"
+    # shellcheck disable=SC2163
+    export "$var_name"
     echo -e "${GREEN}[OK]${NC} $prompt_text set successfully"
 }
 

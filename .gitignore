@@ -106,7 +106,6 @@ tramp
 # Build & Distribution
 # ===========================================
 dist/
-build/
 !src/scripts/backbone/build/
 out/
 coverage/
@@ -132,6 +131,9 @@ junit.xml
 *.log
 docker-compose.override.yml
 .dockerignore.local
+
+# Oracle Docker Images (cloned from GitHub for official builds)
+.oracle-docker-images/
 
 # ===========================================
 # Oracle Database Specific
@@ -226,9 +228,6 @@ src/scripts/mcp/
 src/scripts/bin/common/baw_logo.sh
 src/scripts/database/run-db-setup.sh
 src/scripts/experimental
-
-# Documentation (if generated)
-docs/
 
 # Personal notes
 notes/

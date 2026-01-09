@@ -50,14 +50,30 @@ Designed to facilitate learning through practical experience, this setup allows 
 <br>
 
 ## Key Features
+
+### Core Platform
 - Oracle Database 26ai Free, preconfigured for local development
 - APEX 24.2 + ORDS 25.4 fully integrated and ready to use
 - SQLcl & SQL*Plus included for scripting, labs, and automation
 - Clean Docker Compose setup (Database + Management Server)
 - Compatible with Linux, macOS (Intel/ARM), and Windows WSL2
-- Simple environment variables and port mapping for easy configuration
-- Built-in scripts for APEX installation, health checks, and utilities
-- Developer-friendly structure ideal for training, demos, and workshops
+
+### Security & Secrets Management
+- **Multi-provider secrets management**: Bitwarden, Vaultwarden, Infisical, or manual entry
+- **Podman secrets integration** for secure credential storage
+- **Safe password generator** with configurable policies
+- **Context-aware password escaping** (URL, SQL, XML, Shell, JDBC)
+
+### AI & Automation
+- **MCP (Model Context Protocol) server** for AI/LLM database access (stdio-based, via docker exec)
+- **Claude Code integration** with custom skills and agents
+- Pre-built agents for security auditing and PL/SQL optimization
+
+### Deployment Options
+- **Standalone ORDS** with embedded Jetty server
+- **Tomcat deployment** mode with HTTPS on port 9443
+- Two-phase APEX installation (database + server containers)
+- Automatic health monitoring on port 3000
 
 <br>
 
@@ -113,14 +129,15 @@ Designed to facilitate learning through practical experience, this setup allows 
 
 <div style="padding: 10px;">
   
-| Port | Service | Protocol |
-|------|---------|----------|
-| 3000 | BAW Management Server | HTTP |
-| 8080 / 8443 | ORDS and APEX web access | HTTP |
-| 1521 | Oracle Database Listener | TCP |
-| 5500 | Enterprise Manager (optional) | HTTP |
-| 3000 | Management API | HTTP |
-| 8080 | Oracle ORDS/APEX | HTTP |
+| Port | Service | Protocol | Description |
+|------|---------|----------|-------------|
+| 80   | Reverse Proxy HTTP | HTTP | Redirects to HTTPS |
+| 443  | Reverse Proxy HTTPS | HTTPS | Trusted HTTPS (Traefik/Caddy/NPM) |
+| 1521 | Oracle Database Listener | TCP | Database connections |
+| 3000 | Health Server | HTTPS | Container health checks |
+| 5500 | Enterprise Manager Express | HTTPS | Database administration (optional) |
+| 8080 | Traefik Dashboard | HTTP | Traefik admin (when using Traefik) |
+| 9443 | ORDS/APEX | HTTPS | Direct APEX access (self-signed) |
 
 </div>
   
@@ -128,7 +145,7 @@ Designed to facilitate learning through practical experience, this setup allows 
 
 > [!NOTE]
 > - Oracle Database, SQLcl, and SQL*Plus are pre-installed in the container - no separate installation required.
-> - Oracle APEX and ORDS must be installed manually using the provided script inside the container.  ```bash /usr/baw/scripts/apex/install-apex.sh ```
+> - APEX and ORDS are automatically installed on first startup (configurable via `BAW_AUTO_INSTALL_APEX_ON_STARTUP`).
 
 <br>
 
@@ -152,29 +169,49 @@ Designed to facilitate learning through practical experience, this setup allows 
 
 ### 🔐 Security Setup (REQUIRED FIRST STEP)
 
-**Before starting containers, you MUST configure secure credentials:**
+**Before starting containers, you MUST configure secure credentials.**
+
+#### Option A: Using Secrets Provider (Recommended)
+
+```bash
+# Setup with Bitwarden Secrets Manager
+./src/scripts/setup/setup-bitwarden.sh
+
+# Or setup with Infisical
+./src/scripts/setup/setup-infisical.sh
+
+# Or use manual entry (interactive prompts)
+ENV_SECRETS_PROVIDER=manual ./install.sh
+```
+
+#### Option B: Manual Configuration
 
 ```bash
 # 1. Copy the example environment file
 cp .env.example .env
 
-# 2. Edit .env and change ALL passwords
-nano .env  # or use your preferred editor
+# 2. Generate secure passwords
+./src/scripts/secrets/generate-safe-password.sh 20
 
-# Required changes:
-# - ENV_DB_PASSWORD=YOUR_SECURE_PASSWORD_HERE
-# - ENV_APEX_ADMIN_PASSWORD=YOUR_SECURE_PASSWORD_HERE
-# - ENV_APEX_ADMIN_EMAIL=your.email@example.com
-
-# 3. Verify .env is not tracked by git
-git status  # Should NOT show .env file
+# 3. Edit .env and set ALL passwords
+nano .env
 ```
 
+#### Supported Secrets Providers
+
+| Provider | Type | Setup |
+|----------|------|-------|
+| **Bitwarden** | Cloud | `setup-bitwarden.sh` |
+| **Vaultwarden** | Self-hosted | `setup-bitwarden.sh` with custom URL |
+| **Infisical** | Cloud/Self-hosted | `setup-infisical.sh` |
+| **Manual** | Interactive | Prompts for each password |
+| **Podman Secrets** | Container native | Automatic with Podman |
+
 **Password Requirements:**
-- Minimum 12 characters
-- Mix of uppercase and lowercase letters
-- Include numbers and special characters
-- Avoid dictionary words and common patterns
+- Length: 12-30 characters
+- Must contain: uppercase, lowercase, digit, special character
+- Forbidden characters: `! # @ $ % ^ & * ( ) [ ] { } | \ ; : ' " < > , . ? /`
+- Use `generate-safe-password.sh` to create compliant passwords
 
 **⚠️ Do not skip this step!** Default passwords are publicly known and insecure.
 
@@ -376,10 +413,10 @@ docker logs -f oracle-al-database-26ai
 
 ##### 3. Verify Health Endpoints
 
-Test the management server:
+Test the management server (HTTPS):
 
 ```bash
-curl http://localhost:3000/health
+curl -k https://localhost:3000/health
 ```
 
 **Expected response:**
@@ -431,15 +468,15 @@ docker-compose up -d
 # 3. Verify
 docker ps
 docker logs -f oracle-al-database-26ai  # Wait for "READY TO USE"
-curl http://localhost:3000/health
+curl -k https://localhost:3000/health
 
 # 4. (Optional) Run the APEX & ORDS installer inside the database container
 docker exec -it oracle-db-container bash
 /usr/baw/scripts/apex/install-apex.sh
 exit
 
-# APEX / ORDS Web UI: open http://localhost:8080 (or your configured port) in a browser
-
+# APEX / ORDS Web UI: open https://localhost:9443/ords/apex in a browser
+# Note: Uses self-signed certificate, accept the browser warning
 
 # 5. Connect
 docker exec -it baw-server sqlcl
@@ -447,7 +484,56 @@ docker exec -it baw-server sqlcl
 
 <br>
 
+## Reverse Proxy (Trusted HTTPS)
 
+A reverse proxy is **included by default** and provides **trusted HTTPS certificates** for localhost without installing anything on your host machine.
+
+### Available Proxies
+
+| Proxy | Best For | Admin URL |
+|-------|----------|-----------|
+| **Traefik** (default) | Enterprise, Docker/K8s, auto-discovery | http://localhost:8080/dashboard/ |
+| **Caddy** | Simple localhost development | - |
+| **Nginx Proxy Manager** | Visual configuration via Web UI | http://localhost:81 |
+
+### Benefits
+
+- **No browser warnings** - All proxies generate trusted certificates for localhost
+- **No host modifications** - Everything runs in containers
+- **Automatic certificate management** - Certificates are auto-generated and renewed
+
+### Access URLs (all proxies)
+
+| URL | Description |
+|-----|-------------|
+| https://localhost/ords/apex | **Primary** - Trusted HTTPS (no browser warnings) |
+| https://apex.localhost/ords/apex | Alternative domain |
+| https://localhost:9443/ords/apex | Direct access (self-signed cert, bypasses proxy) |
+
+### Configuration
+
+Proxy settings in `.env`:
+```bash
+ENV_PROXY_TYPE=traefik      # Options: traefik, caddy, npm
+ENV_PROXY_HTTP_PORT=80      # HTTP port (redirects to HTTPS)
+ENV_PROXY_HTTPS_PORT=443    # HTTPS port (trusted certificate)
+ENV_PROXY_ADMIN_PORT=8080   # Admin port (Traefik: 8080, NPM: 81)
+```
+
+### Switching Proxies
+
+```bash
+# Use Traefik (default)
+podman-compose up -d
+
+# Use Caddy
+podman-compose -f docker-compose.yml -f docker-compose.caddy.yml up -d
+
+# Use Nginx Proxy Manager
+podman-compose -f docker-compose.yml -f docker-compose.npm.yml up -d
+```
+
+<br>
 
 # Architecture
 The environment consists of two primary containerized services:
@@ -470,7 +556,7 @@ flowchart LR
         
         mgmt["<b>baw-oracle-server</b><br/>(Management Server)<br/><br/>Components:<br/>+ Oracle Linux<br/>+ Oracle Client<br/><br/>Services:<br/>- sqlcl<br/>- sqlplus<br/>- healthcheck<br/><br/>Ports: <br/>- 3000<br/><br/><b>192.168.1.120</b>"]
         
-        db["<b>baw-oracle-database</b><br/>(Database Server)<br/><br/>Components:<br/>+ Oracle AI Database 26ai<br/>+ APEX 24.2<br/>+ ORDS 25.4<br/><br/>Ports:<br/>- 1521, 5500, 8080<br/><br/><b>192.168.1.110</b>"]
+        db["<b>baw-oracle-database</b><br/>(Database Server)<br/><br/>Components:<br/>+ Oracle AI Database 26ai<br/>+ APEX 24.2<br/>+ ORDS 25.4<br/><br/>Ports:<br/>- 1521, 5500<br/><br/><b>192.168.1.110</b>"]
         
          mgmt e1@---> |connects to| db
          e1@{ animation: fast }
@@ -508,11 +594,76 @@ flowchart LR
 | Component | Details |
 |-----------|---------|
 | Base Image | Oracle Linux 9 |
-| Container Name | `baw-server` |
-| Exposed Port | 3000 (Health Check) |
-| Network | 192.168.1.20 |
-| Resources | • CPU: 1 core<br>• Memory: 512MB |
-| Integrations | • Oracle SQLcl<br>• Oracle APEX<br>• Oracle Instant Client 23.7 |
+| Container Name | `apex-oracle-server` |
+| Exposed Ports | 3000 (Health/HTTPS), 9443 (HTTPS/APEX) |
+| Network | 192.168.1.120 |
+| Resources | • CPU: 3 cores<br>• Memory: 4GB |
+| Integrations | • Oracle SQLcl 25.4<br>• ORDS 25.4 on Tomcat<br>• Oracle Instant Client 23.7<br>• MCP Server |
+
+<br>
+
+## MCP (Model Context Protocol) Integration
+
+The environment includes an MCP server for AI/LLM database access via **stdio** (stdin/stdout through docker exec - no network port required).
+
+### Features
+- SQLcl-based MCP server using SQLcl 25.x+ built-in MCP support
+- Enables AI assistants (Claude, etc.) to query Oracle databases
+- Supports AI-assisted PL/SQL development and database analysis
+
+### Usage
+
+```bash
+# Start MCP server manually
+docker exec -it apex-oracle-server /usr/baw/scripts/oracle/mcp/start.sh
+
+# Or use saved connection
+docker exec -it apex-oracle-server /usr/baw/scripts/oracle/mcp/start-mcp-with-saved-connection.sh
+```
+
+### Claude Code Configuration
+
+Add to your Claude Code MCP settings:
+```json
+{
+  "mcpServers": {
+    "oracle-apex": {
+      "command": "docker",
+      "args": ["exec", "-i", "apex-oracle-server", "/usr/baw/scripts/oracle/mcp/start.sh"]
+    }
+  }
+}
+```
+
+<br>
+
+## Claude Code Integration
+
+This project includes custom skills and agents for Claude Code.
+
+### Available Skills
+
+| Skill | Command | Description |
+|-------|---------|-------------|
+| Container Management | `/container:dev` | Start, stop, restart, logs, status, rebuild |
+| Secrets Setup | `/secrets:setup` | Configure secrets provider |
+
+### Custom Agents
+
+| Agent | Purpose |
+|-------|---------|
+| `apex-security-auditor` | Security audit for APEX applications and PL/SQL |
+| `oracle-plsql-optimizer` | Performance optimization for Oracle/PL/SQL |
+| `password-security-agent` | Password escaping and validation |
+
+### Usage Examples
+
+```bash
+# In Claude Code
+/container:dev start    # Start containers
+/container:dev logs     # View logs
+/secrets:setup bitwarden # Configure Bitwarden
+```
 
 
 <br>
@@ -556,36 +707,59 @@ All scripts are organized in a structured directory layout for better maintainab
 **Container Path Structure:**
 ```
 /usr/baw/scripts/
-├── cli/                    # User-facing CLI tools
-│   ├── sqlcl-connect.sh    # SQLcl database connection
-│   └── sqlplus-connect.sh  # SQL*Plus connection
+├── backbone/
+│   ├── utils/                    # Shared utilities
+│   │   ├── colors.sh             # Color definitions
+│   │   ├── logging.sh            # Logging functions
+│   │   ├── password-escape.sh    # URL, SQL, XML, shell escaping
+│   │   └── generate-safe-password.sh
+│   └── build/
+│       └── startup.sh            # Container startup
+│
+├── cli/                          # User-facing CLI tools
+│   ├── sqlcl-connect.sh          # SQLcl connection
+│   └── sqlplus-connect.sh        # SQL*Plus connection
 │
 ├── oracle/
-│   ├── admin/              # Administrative tools
-│   │   └── healthcheck.sh  # System health monitoring
-│   │
-│   ├── apex/               # APEX management
-│   │   ├── install.sh      # APEX + ORDS installation
-│   │   ├── uninstall.sh    # APEX removal
-│   │   ├── start.sh        # Start ORDS
-│   │   └── stop.sh         # Stop ORDS
-
+│   ├── admin/                    # Administrative tools
+│   │   ├── healthcheck.sh        # System health monitoring
+│   │   └── setup-ssl.sh          # SSL certificate setup
+│   ├── apex/                     # APEX management
+│   │   ├── install-db.sh         # APEX installation (DB container)
+│   │   ├── install-ords.sh       # ORDS installation (server container)
+│   │   ├── start.sh              # Start ORDS
+│   │   └── stop.sh               # Stop ORDS
+│   └── mcp/                      # Model Context Protocol
+│       ├── start.sh              # Start MCP server
+│       └── setup-saved-connection.sh
+│
+├── secrets/                      # Secret management
+│   ├── provider-interface.sh     # Unified secret loader
+│   ├── validate-password.sh      # Password validation
+│   ├── generate-safe-password.sh # Safe password generator
+│   ├── podman-secrets.sh         # Podman secrets integration
+│   └── providers/
+│       ├── bitwarden.sh          # Bitwarden provider
+│       ├── infisical.sh          # Infisical provider
+│       └── manual.sh             # Manual entry provider
+│
+└── setup/                        # Environment setup
+    ├── setup-bitwarden.sh        # Bitwarden configuration
+    └── setup-infisical.sh        # Infisical configuration
 ```
 
 <br>
 
 **Command Aliases:**
 
-| Command Alias | Target Script | Purpose |
-|-------|--------------|----------|
-| `sqlcl` | `/usr/baw/scripts/cli/sqlcl-connect.sh` | Connect via SQLcl |
-| `sqlplus` | `/usr/baw/scripts/cli/sqlplus-connect.sh` | Connect via SQL*Plus |
-| `oracle` | `/usr/baw/scripts/cli/sqlcl-connect.sh` | Alias for SQLcl |
-| `healthcheck` | `/usr/baw/scripts/oracle/admin/healthcheck.sh` | Run health check |
-| `install-apex` | `/usr/baw/scripts/oracle/apex/install.sh` | Install APEX |
-| `uninstall-apex` | `/usr/baw/scripts/oracle/apex/uninstall.sh` | Remove APEX |
-| `start-apex` | `/usr/baw/scripts/oracle/apex/start.sh` | Start ORDS |
-| `stop-apex` | `/usr/baw/scripts/oracle/apex/stop.sh` | Stop ORDS |
+| Command | Purpose |
+|---------|---------|
+| `sqlcl` | Connect to database via SQLcl |
+| `sqlplus` | Connect to database via SQL*Plus |
+| `healthcheck` | Run comprehensive health check |
+| `install-apex` | Install APEX and ORDS |
+| `start-apex` / `stop-apex` | Start/Stop ORDS |
+| `commands` | List all available commands |
 
 <br>
 
@@ -613,25 +787,43 @@ For comprehensive guides, see the [src/docs](src/docs) directory:
 
 | Version | Date       | Type     | Description                                                                                       |
 |---------|------------|----------|---------------------------------------------------------------------------------------------------|
-| v1.0.1  | 2025-12-01 | Fix      | Fix Docker build process with automatic Oracle Client download during build. |
-| v1.0.0  | 2025-11-30 | Release  | **Foundation Release** initial public release including Oracle 26ai Free, APEX 24.2, ORDS 25.4, SQLcl, Docker Compose setup, core scripts, and full documentation. |
-
+| v1.2.0  | 2026-01-08 | Feature  | Multi-provider secrets management, MCP integration, Claude Code skills, Tomcat deployment mode |
+| v1.1.0  | 2025-12-15 | Feature  | Two-phase APEX installation, health server, password security utilities |
+| v1.0.1  | 2025-12-01 | Fix      | Fix Docker build process with automatic Oracle Client download during build |
+| v1.0.0  | 2025-11-30 | Release  | **Foundation Release** - Oracle 26ai Free, APEX 24.2, ORDS 25.4, SQLcl, Docker Compose setup |
 
 <br>
 
-### [v1.0.0] – 2025-11-30
+### [v1.2.0] – 2026-01-08
 
 #### Added
-- Oracle Database 26ai Free container image  
-- APEX 24.2, ORDS 25.4, SQLcl integration  
-- Docker Compose setup (DB + Management Server)  
-- Core shell scripts (healthcheck, install-apex, SQLcl / SQL*Plus helpers)  
-- Complete documentation, including architecture diagram, environment variable descriptions, usage instructions, and directory structure  
+- **Secrets Management System**: Multi-provider support (Bitwarden, Vaultwarden, Infisical, Manual, Podman secrets)
+- **MCP (Model Context Protocol)**: AI/LLM database access via stdio (docker exec)
+- **Claude Code Integration**: Custom skills (`/container:dev`, `/secrets:setup`) and agents
+- **Tomcat Deployment Mode**: ORDS.war on Apache Tomcat with HTTPS (port 9443)
+- **Password Security**: Safe password generator, context-aware escaping (URL, SQL, XML, Shell)
+- **Health Server**: Dedicated health endpoint on port 3000
+
+### [v1.1.0] – 2025-12-15
+
+#### Added
+- Two-phase APEX installation (database + server containers)
+- Automatic APEX installation on startup
+- Comprehensive health check script
 
 ### [v1.0.1] – 2025-12-01
 - Fix Docker build process with automatic Oracle Client downloads
 - Centralize banner display across all scripts
 - Fix symlink resolution in scripts
+
+### [v1.0.0] – 2025-11-30
+
+#### Added
+- Oracle Database 26ai Free container image
+- APEX 24.2, ORDS 25.4, SQLcl integration
+- Docker Compose setup (DB + Management Server)
+- Core shell scripts (healthcheck, install-apex, SQLcl / SQL*Plus helpers)
+- Complete documentation
 
 <br>
 

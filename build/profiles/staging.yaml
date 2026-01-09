@@ -1,0 +1,49 @@
+# Staging Profile
+# Production-like environment for testing
+
+profile: staging
+description: "Staging environment - production-like configuration for testing"
+
+server:
+  ol_version: "9"
+  java_version: "17"
+  ords_mode: "tomcat"
+
+database:
+  version: "23ai"
+  edition: "free"
+  enable_archivelog: true
+
+ssl:
+  provider: "self-signed"
+  # Can override with ACME for staging domain:
+  # provider: "acme"
+  # domain: "staging.example.com"
+  # email: "admin@example.com"
+
+security:
+  cis_hardening: true
+  audit_logging: true
+  tls_min_version: "1.2"
+
+ha:
+  dataguard:
+    enabled: false
+  rman:
+    enabled: true
+    schedule: "0 3 * * *"
+    retention_days: 7
+
+resources:
+  database:
+    cpu: "2"
+    memory: "6g"
+  server:
+    cpu: "2"
+    memory: "3g"
+
+# Staging-specific settings
+debug:
+  ords_debug: false
+  apex_debug: false
+  verbose_logging: false

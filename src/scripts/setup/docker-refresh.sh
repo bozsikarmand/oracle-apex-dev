@@ -3,7 +3,7 @@ set -e
 
 docker-compose down
 
-read -p "This will remove all unused Docker data (including volumes). Continue? [y/N] " confirm
+read -r -p "This will remove all unused Docker data (including volumes). Continue? [y/N] " confirm
 if [[ "$confirm" =~ ^[Yy]$ ]]; then
   docker system prune -af --volumes
 else

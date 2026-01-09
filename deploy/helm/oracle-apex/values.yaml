@@ -1,0 +1,190 @@
+# Oracle APEX Helm Chart - Default Values
+# Override these values in values-<env>.yaml or via --set
+
+# Global settings
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+  storageClass: ""
+
+# Database configuration
+database:
+  enabled: true
+  image:
+    repository: container-registry.oracle.com/database/free
+    tag: "latest"
+    pullPolicy: IfNotPresent
+
+  version: "23ai"
+  edition: "free"
+  sid: "FREE"
+  service: "FREEPDB1"
+
+  persistence:
+    enabled: true
+    size: 50Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+
+  backup:
+    enabled: false
+    size: 100Gi
+    storageClass: ""
+
+  resources:
+    limits:
+      cpu: "2"
+      memory: 4Gi
+    requests:
+      cpu: "1"
+      memory: 2Gi
+
+  # Enterprise Edition features
+  dataguard:
+    enabled: false
+    syncMode: "async"
+
+  rman:
+    enabled: false
+    schedule: "0 2 * * *"
+    retentionDays: 14
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# APEX/ORDS Server configuration
+server:
+  enabled: true
+  replicaCount: 1
+
+  image:
+    repository: apex-oracle-server
+    tag: "latest"
+    pullPolicy: IfNotPresent
+
+  olVersion: "9"
+  javaVersion: "17"
+  ordsMode: "standalone"
+
+  persistence:
+    config:
+      enabled: true
+      size: 1Gi
+    ssl:
+      enabled: true
+      size: 100Mi
+    images:
+      enabled: true
+      size: 2Gi
+
+  resources:
+    limits:
+      cpu: "1"
+      memory: 2Gi
+    requests:
+      cpu: "500m"
+      memory: 1Gi
+
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 80
+    targetMemoryUtilizationPercentage: 80
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Service configuration
+service:
+  type: ClusterIP
+  ports:
+    ords: 9443
+    health: 3000
+    metrics: 3001
+  annotations: {}
+
+# Ingress configuration
+ingress:
+  enabled: false
+  className: "nginx"
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    nginx.ingress.kubernetes.io/ssl-passthrough: "false"
+    # cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  hosts:
+    - host: apex.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: apex-tls
+  #    hosts:
+  #      - apex.example.com
+
+# SSL configuration
+ssl:
+  type: "self-signed"
+  # For ACME (Let's Encrypt)
+  acme:
+    enabled: false
+    email: ""
+    server: "https://acme-v02.api.letsencrypt.org/directory"
+  # For custom CA
+  customCA:
+    enabled: false
+    secretName: ""
+
+# Security context
+securityContext:
+  runAsNonRoot: false
+  # runAsUser: 54321
+  # fsGroup: 54321
+
+# Pod security context
+podSecurityContext: {}
+
+# Network policies
+networkPolicy:
+  enabled: false
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: ingress-nginx
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+
+# Secrets configuration
+secrets:
+  # Use existing secrets
+  existingSecret: ""
+  # Or create new secrets (values should be base64 encoded in production)
+  create: true
+  oraclePwd: ""
+  apexAdminPwd: ""
+  ordsPwd: ""
+
+# Monitoring
+monitoring:
+  enabled: false
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+  prometheusRule:
+    enabled: false
+
+# Extra environment variables
+extraEnv: []
+
+# Extra volumes
+extraVolumes: []
+
+# Extra volume mounts
+extraVolumeMounts: []

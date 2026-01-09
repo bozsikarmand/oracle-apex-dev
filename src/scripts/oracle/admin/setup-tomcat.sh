@@ -24,7 +24,7 @@ fi
 ################################################################################
 # Configuration
 ################################################################################
-TOMCAT_VERSION="${BAW_TOMCAT_VERSION:-10.1.50}"
+TOMCAT_VERSION="${BAW_TOMCAT_VERSION:-9.0.113}"
 TOMCAT_MAJOR_VERSION="${TOMCAT_VERSION%%.*}"
 TOMCAT_HOME="${BAW_TOMCAT_HOME:-/opt/tomcat}"
 TOMCAT_USER="${BAW_TOMCAT_USER:-tomcat}"
@@ -50,8 +50,7 @@ echo "Configuration:"
 echo "  Tomcat Version: ${TOMCAT_VERSION}"
 echo "  Tomcat Home: ${TOMCAT_HOME}"
 echo "  ORDS Home: ${ORDS_HOME}"
-echo "  HTTP Port: ${HTTP_PORT}"
-echo "  HTTPS Port: ${HTTPS_PORT}"
+echo "  HTTPS Port: ${HTTPS_PORT} (HTTP disabled for security)"
 echo ""
 
 ################################################################################
@@ -336,13 +335,7 @@ configure_tomcat_ssl() {
 
   <Service name="Catalina">
 
-    <!-- HTTP Connector (optional, can be disabled) -->
-    <Connector port="${HTTP_PORT}" protocol="HTTP/1.1"
-               connectionTimeout="20000"
-               redirectPort="${HTTPS_PORT}"
-               maxThreads="150" />
-
-    <!-- HTTPS Connector -->
+    <!-- HTTPS Only - HTTP disabled for security -->
     <Connector port="${HTTPS_PORT}" protocol="org.apache.coyote.http11.Http11NioProtocol"
                maxThreads="150" SSLEnabled="true"
                scheme="https" secure="true">
@@ -414,7 +407,6 @@ echo "  JAVA_HOME: \$JAVA_HOME"
 
 echo ""
 echo "Tomcat starting..."
-echo "  HTTP:  http://localhost:${HTTP_PORT}/ords"
 echo "  HTTPS: https://localhost:${HTTPS_PORT}/ords"
 echo ""
 echo "Check logs: tail -f \${CATALINA_HOME}/logs/catalina.out"
@@ -544,7 +536,6 @@ main() {
             echo "  stop-tomcat"
             echo ""
             echo "ORDS will be available at:"
-            echo "  HTTP:  http://localhost:${HTTP_PORT}/ords"
             echo "  HTTPS: https://localhost:${HTTPS_PORT}/ords"
             echo ""
             echo "Note: Self-signed certificate - accept the browser warning"

@@ -1,0 +1,78 @@
+# Oracle APEX Proxmox Infrastructure - Example Configuration
+#
+# Copy this file to terraform.tfvars and fill in your values.
+# NEVER commit terraform.tfvars to version control!
+#
+# For sensitive values, you can also use environment variables:
+#   export TF_VAR_proxmox_api_token_secret="your-token"
+#   export TF_VAR_bws_access_token="your-bws-token"
+#   export TF_VAR_cloudflare_tunnel_token="your-tunnel-token"
+
+#------------------------------------------------------------------------------
+# PROXMOX CONFIGURATION
+#------------------------------------------------------------------------------
+proxmox_api_url          = "https://proxmox.local:8006/api2/json"
+proxmox_api_token_id     = "terraform@pam!terraform-token"
+proxmox_api_token_secret = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+proxmox_node             = "pve"
+proxmox_tls_insecure     = true  # Set to false if using valid SSL cert
+
+#------------------------------------------------------------------------------
+# VM CONFIGURATION
+#------------------------------------------------------------------------------
+vm_hostname      = "apex-prod"
+vm_template_name = "almalinux-10-cloud"  # or "rocky-10-cloud"
+vm_id            = 0                      # 0 = auto-assign
+vm_cpu_cores     = 8
+vm_memory_mb     = 16384                  # 16GB
+vm_disk_size     = "100G"
+vm_storage_pool  = "local-lvm"
+vm_tags          = ["oracle", "apex", "production"]
+
+#------------------------------------------------------------------------------
+# NETWORK CONFIGURATION
+#------------------------------------------------------------------------------
+network_bridge        = "vmbr0"
+vm_ip_address         = "10.0.1.100/24"
+network_gateway       = "10.0.1.1"
+dns_servers           = ["1.1.1.1", "8.8.8.8"]
+internal_network_cidr = "10.0.0.0/8"
+
+#------------------------------------------------------------------------------
+# SSH CONFIGURATION
+#------------------------------------------------------------------------------
+admin_username       = "apex"
+ssh_public_key       = "ssh-ed25519 AAAA... your-key-comment"
+ssh_private_key_path = "~/.ssh/id_ed25519"
+
+#------------------------------------------------------------------------------
+# SECRET MANAGER - Choose one provider and fill in its values
+#------------------------------------------------------------------------------
+secrets_provider = "bitwarden"
+
+# Bitwarden Secrets Manager
+bws_access_token = ""  # Your BWS access token
+bws_project_id   = ""  # Your BWS project ID
+bws_api_url      = ""  # Leave empty for cloud, set for Vaultwarden
+
+# Infisical (alternative)
+# secrets_provider      = "infisical"
+# infisical_token       = ""
+# infisical_project_id  = ""
+# infisical_environment = "prod"
+# infisical_api_url     = ""  # Leave empty for cloud
+
+#------------------------------------------------------------------------------
+# APPLICATION CONFIGURATION
+#------------------------------------------------------------------------------
+project_git_repo        = "https://github.com/your-org/oracle-apex-dev.git"
+project_git_branch      = "main"
+deploy_path             = "/opt/oracle-apex"
+apex_domain             = "apex.example.com"
+apex_admin_email        = "admin@example.com"
+cloudflare_tunnel_token = ""  # From Cloudflare Zero Trust dashboard
+
+#------------------------------------------------------------------------------
+# REGIONAL SETTINGS
+#------------------------------------------------------------------------------
+timezone = "Europe/Budapest"

@@ -11,11 +11,21 @@ set -e
 
 export TERM="${TERM:-xterm}"
 
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+# With compliant passwords (only safe special characters: _ - . # ! + =),
+# no escaping is needed. The passwords work as-is in all contexts.
+# See: docs/PASSWORD_REQUIREMENTS.md
+
 ################################################################################
-# LOGGING SETUP
+# LOGGING SETUP (colors stripped from file)
 ################################################################################
 INSTALL_LOG="/tmp/ords_install.log"
-exec > >(tee -a "${INSTALL_LOG}") 2>&1
+# tee to terminal with colors, strip ANSI codes for log file
+exec > >(while IFS= read -r line; do
+    echo "$line"
+    echo "$line" | sed 's/\x1b\[[0-9;]*m//g' >> "${INSTALL_LOG}"
+done) 2>&1
 echo ""
 echo "================================================================================"
 echo " ORDS Installation Log Started: $(date '+%Y-%m-%d %H:%M:%S')"
@@ -39,6 +49,50 @@ log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_step() { echo -e "${CYAN}[STEP]${NC} $1"; }
 
 ################################################################################
+# Load secrets from Podman secrets (if available)
+################################################################################
+SECRET_PREFIX="apex-dev"
+
+read_secret() {
+    local name="$1"
+    local path="/run/secrets/${SECRET_PREFIX}_${name}"
+    if [ -f "$path" ]; then
+        cat "$path"
+    else
+        echo ""
+    fi
+}
+
+# Try to load secrets from /run/secrets/ first
+_SECRET_DB_PASS=$(read_secret "db_password")
+_SECRET_APEX_PASS=$(read_secret "apex_admin_password")
+_SECRET_APEX_PUBLIC=$(read_secret "apex_public_user_password")
+_SECRET_APEX_LISTENER=$(read_secret "apex_listener_password")
+_SECRET_APEX_REST=$(read_secret "apex_rest_public_user_password")
+
+# Use secrets if available, otherwise fall back to environment variables
+if [ -n "$_SECRET_DB_PASS" ]; then
+    BAW_DB_PASSWORD="$_SECRET_DB_PASS"
+    log_info "Loaded db_password from secrets"
+fi
+if [ -n "$_SECRET_APEX_PASS" ]; then
+    BAW_APEX_ADMIN_PASSWORD="$_SECRET_APEX_PASS"
+    log_info "Loaded apex_admin_password from secrets"
+fi
+if [ -n "$_SECRET_APEX_PUBLIC" ]; then
+    BAW_APEX_PUBLIC_USER_PASSWORD="$_SECRET_APEX_PUBLIC"
+    log_info "Loaded apex_public_user_password from secrets"
+fi
+if [ -n "$_SECRET_APEX_LISTENER" ]; then
+    BAW_APEX_LISTENER_PASSWORD="$_SECRET_APEX_LISTENER"
+    log_info "Loaded apex_listener_password from secrets"
+fi
+if [ -n "$_SECRET_APEX_REST" ]; then
+    BAW_APEX_REST_PUBLIC_USER_PASSWORD="$_SECRET_APEX_REST"
+    log_info "Loaded apex_rest_public_user_password from secrets"
+fi
+
+################################################################################
 # Configuration from environment variables
 ################################################################################
 DB_HOST="${BAW_DB_HOST:-oracle-db}"
@@ -51,8 +105,14 @@ ORDS_DEPLOYMENT_MODE="${BAW_ORDS_DEPLOYMENT_MODE:-standalone}"
 # Validate critical settings
 if [ -z "$SYS_PASSWORD" ]; then
     log_error "BAW_DB_PASSWORD is not set!"
+    log_error "Secrets path: /run/secrets/${SECRET_PREFIX}_db_password"
+    log_error "Please check if podman secrets are properly mounted"
     exit 1
 fi
+
+# With compliant passwords, no escaping needed
+# Passwords must use only safe characters: _ - . # ! + =
+# See: docs/PASSWORD_REQUIREMENTS.md
 
 log_info "Starting ORDS installation in server container..."
 log_info "Database: ${DB_HOST}:${DB_PORT}/${DB_SERVICE}"
@@ -212,6 +272,32 @@ EOSQL
 log_info "Setting plsql.gateway.mode to proxied (required for APEX)..."
 /opt/oracle/ords/bin/ords --config ${ORDS_CONFIG} config set plsql.gateway.mode proxied
 
+################################################################################
+# STEP 6B: Store db.password in encrypted wallet (security best practice)
+################################################################################
+log_info "Step 6B: Storing db.password in encrypted wallet..."
+
+# Use 'ords config secret' to store password in wallet instead of plaintext pool.xml
+# This eliminates the "pool.xml contains a secret: db.password" warning
+# See: https://docs.oracle.com/en/database/oracle/oracle-rest-data-services/25.2/ordig/about-REST-configuration-files.html
+echo "${APEX_PASSWORD}" | /opt/oracle/ords/bin/ords --config ${ORDS_CONFIG} config secret --password-stdin db.password
+
+if [ $? -eq 0 ]; then
+    log_success "db.password stored in encrypted wallet"
+
+    # Remove plaintext db.password from pool.xml if it exists
+    if [ -f "${ORDS_CONFIG}/databases/default/pool.xml" ]; then
+        if grep -q "db.password" "${ORDS_CONFIG}/databases/default/pool.xml"; then
+            log_info "Removing plaintext db.password from pool.xml..."
+            # Use sed to remove the db.password entry
+            sed -i '/<entry key="db.password">/d' "${ORDS_CONFIG}/databases/default/pool.xml"
+            log_success "Plaintext password removed from pool.xml"
+        fi
+    fi
+else
+    log_warn "Failed to store db.password in wallet, ORDS may use plaintext fallback"
+fi
+
 # Create/update global settings with landing page redirect
 cat > ${ORDS_CONFIG}/global/settings.xml << SETTINGSEOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -235,16 +321,17 @@ log_success "ORDS configured"
 ################################################################################
 log_info "Step 7: Creating ORDS management scripts..."
 
-# Create start-ords script
+# Create start-ords script (HTTPS only)
 cat > /usr/local/bin/start-ords << 'EOFSCRIPT'
 #!/bin/bash
 ORDS_BIN="/opt/oracle/ords/bin/ords"
 ORDS_CONFIG="/opt/oracle/ords-config"
 APEX_IMAGES="/tmp/i"
 ORDS_LOG="/tmp/ords.log"
-ORDS_PORT="8080"
+HTTPS_PORT="${BAW_HTTPS_PORT:-9443}"
+SSL_DIR="/opt/oracle/ssl"
 
-echo "Starting ORDS..."
+echo "Starting ORDS (HTTPS only)..."
 
 # Kill existing ORDS
 pkill -9 -f "java.*ords" 2>/dev/null || true
@@ -256,18 +343,27 @@ if [ ! -f "${ORDS_CONFIG}/databases/default/pool.xml" ]; then
     exit 1
 fi
 
-# Start ORDS
+# Verify SSL certificates exist
+if [ ! -f "${SSL_DIR}/server.crt" ] || [ ! -f "${SSL_DIR}/server.key" ]; then
+    echo "ERROR: SSL certificates not found in ${SSL_DIR}"
+    exit 1
+fi
+
+# Start ORDS with HTTPS
 export _JAVA_OPTIONS="-Xms512m -Xmx1536m"
 nohup ${ORDS_BIN} --config "${ORDS_CONFIG}" serve \
   --apex-images "${APEX_IMAGES}" \
-  --port ${ORDS_PORT} > "${ORDS_LOG}" 2>&1 &
+  --secure \
+  --port ${HTTPS_PORT} \
+  --certificate "${SSL_DIR}/server.crt" \
+  --key "${SSL_DIR}/server.key" > "${ORDS_LOG}" 2>&1 &
 
 echo "ORDS started with PID: $!"
 echo "Waiting for initialization..."
 
 for i in {1..60}; do
     if grep -q "Oracle REST Data Services initialized" "${ORDS_LOG}" 2>/dev/null; then
-        echo "✓ ORDS started successfully on port ${ORDS_PORT}"
+        echo "✓ ORDS started successfully on HTTPS port ${HTTPS_PORT}"
         exit 0
     fi
     sleep 1

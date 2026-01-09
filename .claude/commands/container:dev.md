@@ -79,24 +79,37 @@ Report the HTTPS URL after setup.
 
 | Container | Purpose | Ports |
 |-----------|---------|-------|
-| apex-oracle-database | Oracle Database 26ai Free | 1522:1521, 5501:5500 |
-| apex-oracle-server | APEX/ORDS Server | 3000, 9080:8080, 9443:9443 |
+| apex-oracle-database | Oracle Database 26ai Free | 1521:1521, 5500:5500 |
+| apex-oracle-server | APEX/ORDS Server | 3000 (HTTPS), 9443:9443 (HTTPS) |
+| apex-traefik-proxy | Traefik Reverse Proxy (default) | 80, 443, 8080 |
 
-## URLs
+## URLs (Trusted HTTPS)
 
-- APEX: https://localhost:9443/ords/apex
-- APEX Admin: https://localhost:9443/ords/apex_admin
-- Health Check: http://localhost:3000/health
+- APEX: https://localhost/ords/apex (primary, no browser warning)
+- APEX Admin: https://localhost/ords/apex_admin
+- Alternative: https://apex.localhost/ords/apex
+- Direct (self-signed): https://localhost:9443/ords/apex
+- Traefik Dashboard: http://localhost:8080/dashboard/
+- Health Check: https://localhost:3000/health
+
+## Available Proxies
+
+| Proxy | Command |
+|-------|---------|
+| Traefik (default) | `podman-compose up -d` |
+| Caddy | `podman-compose -f docker-compose.yml -f docker-compose.caddy.yml up -d` |
+| NPM | `podman-compose -f docker-compose.yml -f docker-compose.npm.yml up -d` |
 
 ## Troubleshooting
 
 If containers fail to start:
 1. Check logs: `podman logs apex-oracle-server`
-2. Check database status: `podman exec apex-oracle-database /opt/oracle/checkDBStatus.sh`
-3. Verify ports are free: `lsof -i :9443 -i :1522`
+2. Check proxy logs: `podman logs apex-traefik-proxy`
+3. Check database status: `podman exec apex-oracle-database /opt/oracle/checkDBStatus.sh`
+4. Verify ports are free: `lsof -i :443 -i :9443 -i :1521`
 
 ## Notes
 
 - Database takes ~2-3 minutes to start initially
 - APEX installation runs on first startup (~5-10 minutes)
-- SSL uses self-signed certificates - accept browser warning
+- Traefik provides trusted HTTPS certificates - no browser warnings!

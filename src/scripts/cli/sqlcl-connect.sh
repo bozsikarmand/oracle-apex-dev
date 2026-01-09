@@ -4,8 +4,11 @@
 export TERM=${TERM:-xterm}
 
 # Source utilities using absolute paths
+# shellcheck disable=SC1091
 source /usr/baw/scripts/backbone/utils/banner.sh
+# shellcheck disable=SC1091
 source /usr/baw/scripts/backbone/utils/logging.sh
+# shellcheck disable=SC1091
 source /usr/baw/scripts/backbone/utils/colors.sh
 
 # Print the banner
@@ -59,11 +62,33 @@ if [[ -z "$BAW_DB_HOST" || -z "$BAW_DB_PORT" || -z "$BAW_DB_SERVICE" || -z "$BAW
   exit 1
 fi
 
+# URL encode password for connection string
+escape_url_password() {
+    local password="$1"
+    local escaped=""
+    local i char
+    for ((i=0; i<${#password}; i++)); do
+        char="${password:i:1}"
+        case "$char" in
+            '%') escaped+="%25" ;; '@') escaped+="%40" ;; '/') escaped+="%2F" ;;
+            '?') escaped+="%3F" ;; '#') escaped+="%23" ;; '&') escaped+="%26" ;;
+            '=') escaped+="%3D" ;; '+') escaped+="%2B" ;; ' ') escaped+="%20" ;;
+            '(') escaped+="%28" ;; ')') escaped+="%29" ;; '*') escaped+="%2A" ;;
+            '!') escaped+="%21" ;; '^') escaped+="%5E" ;; '$') escaped+="%24" ;;
+            "'") escaped+="%27" ;; '"') escaped+="%22" ;; '`') escaped+="%60" ;;
+            '\') escaped+="%5C" ;; '<') escaped+="%3C" ;; '>') escaped+="%3E" ;;
+            *) escaped+="$char" ;;
+        esac
+    done
+    echo "$escaped"
+}
+CONN_DB_PASS=$(escape_url_password "$BAW_DB_PASS")
+
 echo "Connecting to database..."
 echo ""
 
 # Connect to Oracle
-sql "$BAW_DB_USER/$BAW_DB_PASS@$BAW_DB_HOST:$BAW_DB_PORT/$BAW_DB_SERVICE" || {
+sql "$BAW_DB_USER/$CONN_DB_PASS@//$BAW_DB_HOST:$BAW_DB_PORT/$BAW_DB_SERVICE" || {
   echo ""
   log_error "Connection Failed"
   echo ""

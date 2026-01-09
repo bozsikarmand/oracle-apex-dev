@@ -4,37 +4,50 @@ services:
     container_name: apex-oracle-database
     hostname: oracle-db
     ports:
-      - "${ENV_DB_PORT_LISTENER:-1521}:1521"
-      - "${ENV_DB_PORT_EM:-5500}:5500"
+      # Bind to localhost only (accessible via SSH tunnel from remote)
+      - "127.0.0.1:${ENV_DB_PORT_LISTENER:-1521}:1521"
+      - "127.0.0.1:${ENV_DB_PORT_EM:-5500}:5500"
+    secrets:
+      # Oracle encrypted secrets for SYS/SYSTEM password
+      - oracle_pwd
+      - oracle_pwd_privkey
+      # Project-specific secrets
+      - apex-dev_db_password
+      - apex-dev_apex_admin_password
+      - apex-dev_dev_password
+      - apex-dev_workspace_password
+      - apex-dev_lib_password
+      - apex-dev_lib_log_password
     environment:
       - TZ=${ENV_TIME_ZONE:-Europe/Budapest}
       - ORACLE_SID=${ENV_DB_SID:-FREE}
       - ORACLE_PDB=${ENV_DB_SERVICE:-FREEPDB1}
-      - ORACLE_PWD=${ENV_DB_PASSWORD}
       - ORACLE_CHARACTERSET=${ENV_DB_CHARACTERSET:-AL32UTF8}
       # APEX Installation Settings
       - BAW_APEX_ADMIN_USERNAME=${ENV_APEX_ADMIN_USERNAME:-ADMIN}
-      - BAW_APEX_ADMIN_PASSWORD=${ENV_APEX_ADMIN_PASSWORD}
       - BAW_APEX_EMAIL=${ENV_APEX_EMAIL:-admin@localhost}
       # Developer Workspace Settings
       - BAW_DEV_WORKSPACE=${ENV_DEV_WORKSPACE:-}
       - BAW_DEV_USERNAME=${ENV_DEV_USERNAME:-}
       - BAW_DEV_EMAIL=${ENV_DEV_EMAIL:-}
-      - BAW_DEV_PASSWORD=${ENV_DEV_PASSWORD:-}
       # Custom Schema Settings (for install-custom-schema.sh)
       - BAW_DB_HOST=localhost
       - BAW_DB_PORT=1521
       - BAW_DB_SERVICE=${ENV_DB_SERVICE:-FREEPDB1}
-      - BAW_DB_PASSWORD=${ENV_DB_PASSWORD}
       - BAW_DB_ADMIN_USER=${ENV_DB_ADMIN_USER:-system}
-      - BAW_WORKSPACE_SCHEMA=${ENV_BAW_WORKSPACE_SCHEMA:-DEV_WORKSPACE}
-      - BAW_WORKSPACE_PASSWORD=${ENV_BAW_WORKSPACE_PASSWORD:-}
-      - BAW_LIB_PASSWORD=${ENV_BAW_LIB_PASSWORD:-}
-      - BAW_LIB_LOG_PASSWORD=${ENV_BAW_LIB_LOG_PASSWORD:-}
+      - BAW_WORKSPACE_SCHEMA=${ENV_BAW_WORKSPACE_SCHEMA:-CENTRAL}
       - BAW_CONTAINER_NAME=${ENV_BAW_CONTAINER_NAME:-FREEPDB1}
+      # APEX Installation - runs in DB container (requires APEX files from shared volume)
+      - BAW_INSTALL_APEX=${ENV_INSTALL_APEX:-true}
+      # Custom Schema Installation (JAR, Java, PL/SQL) - runs in DB container
+      - BAW_INSTALL_CUSTOM_SCHEMA=${ENV_INSTALL_CUSTOM_SCHEMA:-true}
     volumes:
       - apex_oracle_vol:/opt/oracle/oradata:Z
       - ./src/sql:/opt/oracle/sql:z
+      # APEX files shared between containers (downloaded by server, used by both)
+      - apex_software_vol:/opt/oracle/apex:z
+      # Startup scripts - run after DB starts (APEX + custom schema installation)
+      - ./src/scripts/database/startup:/opt/oracle/scripts/startup:z
     healthcheck:
       test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
       interval: 30s
@@ -57,8 +70,10 @@ services:
     image: apex-oracle-server:latest
     build:
       context: ./
-      dockerfile: ${ENV_DOCKERFILE:-Dockerfile.oraclelinux9}
+      dockerfile: containers/server/Dockerfile
       args:
+        OL_VERSION: ${ENV_OL_VERSION:-9}
+        JAVA_VERSION: ${ENV_JAVA_VERSION:-17}
         SRC_ORACLE_SQLCL: ${ENV_SRC_ORACLE_SQLCL}
         SRC_ORACLE_SQLPLUS: ${ENV_SRC_ORACLE_SQLPLUS}
         SRC_ORACLE_APEX: ${ENV_SRC_ORACLE_APEX}
@@ -69,12 +84,23 @@ services:
     container_name: apex-oracle-server
     hostname: apex-server
     ports:
-      - "${ENV_SERVER_PORT:-3000}:3000"
-      - "${ENV_APEX_HTTPS_PORT:-9443}:9443"
-      - "${ENV_MCP_PORT:-3001}:3001"
+      # Bind to localhost only (accessible via SSH tunnel from remote)
+      - "127.0.0.1:${ENV_SERVER_PORT:-3000}:3000"
+      - "127.0.0.1:${ENV_APEX_HTTPS_PORT:-9443}:9443"
+      # Note: MCP uses stdio via docker exec, not a TCP port
     depends_on:
       baw-oracle-database:
         condition: service_healthy
+    secrets:
+      - apex-dev_db_password
+      - apex-dev_apex_admin_password
+      - apex-dev_apex_public_user_password
+      - apex-dev_apex_listener_password
+      - apex-dev_apex_rest_public_user_password
+      - apex-dev_dev_password
+      - apex-dev_workspace_password
+      - apex-dev_lib_password
+      - apex-dev_lib_log_password
     environment:
       - TZ=${ENV_TIME_ZONE:-Europe/Budapest}
       - BAW_DB_CLIENT=${ENV_DB_CLIENT:-/opt/oracle/instantclient}
@@ -85,18 +111,12 @@ services:
       - BAW_DB_SID=${ENV_DB_SID:-FREE}
       - BAW_DB_USER=${ENV_DB_USER:-system}
       - BAW_DB_MCP_USER=${ENV_DB_MCP_USER:-baw_ai}
-      - BAW_DB_PASSWORD=${ENV_DB_PASSWORD}
-      - BAW_DB_PASS=${ENV_DB_PASSWORD}
       - BAW_DB_POOL_MIN=${ENV_DB_POOL_MIN:-1}
       - BAW_DB_POOL_MAX=${ENV_DB_POOL_MAX:-5}
       - BAW_DB_POOL_INCREMENT=${ENV_DB_POOL_INCREMENT:-1}
       - BAW_APEX_DEFAULT_WORKSPACE=${ENV_APEX_DEFAULT_WORKSPACE:-DEV}
       - BAW_APEX_ADMIN_USERNAME=${ENV_APEX_ADMIN_USERNAME:-ADMIN}
-      - BAW_APEX_ADMIN_PASSWORD=${ENV_APEX_ADMIN_PASSWORD}
       - BAW_APEX_EMAIL=${ENV_APEX_EMAIL:-admin@localhost}
-      - BAW_APEX_PUBLIC_USER_PASSWORD=${ENV_APEX_PUBLIC_USER_PASSWORD:-}
-      - BAW_APEX_LISTENER_PASSWORD=${ENV_APEX_LISTENER_PASSWORD:-}
-      - BAW_APEX_REST_PUBLIC_USER_PASSWORD=${ENV_APEX_REST_PUBLIC_USER_PASSWORD:-}
       - BAW_AUTO_INSTALL_APEX_ON_STARTUP=${ENV_AUTO_INSTALL_APEX_ON_STARTUP:-true}
       - BAW_SHOW_APEX_INSTALL_LOGS=${ENV_SHOW_APEX_INSTALL_LOGS:-true}
       - BAW_APEX_INSTALL_TIMEOUT=${ENV_APEX_INSTALL_TIMEOUT:-600}
@@ -107,22 +127,18 @@ services:
       - BAW_HTTPS_PORT=9443
       - BAW_ORDS_DEPLOYMENT_MODE=${ENV_ORDS_DEPLOYMENT_MODE:-standalone}
       - BAW_SECRETS_PROVIDER=${ENV_SECRETS_PROVIDER:-env}
-      - BAW_TOMCAT_VERSION=${ENV_TOMCAT_VERSION:-10.1.31}
+      - BAW_TOMCAT_VERSION=${ENV_TOMCAT_VERSION:-9.0.113}
       # Developer Workspace Settings
       - BAW_DEV_WORKSPACE=${ENV_DEV_WORKSPACE:-}
       - BAW_DEV_USERNAME=${ENV_DEV_USERNAME:-}
       - BAW_DEV_EMAIL=${ENV_DEV_EMAIL:-}
-      - BAW_DEV_PASSWORD=${ENV_DEV_PASSWORD:-}
-      # Custom Schema Settings (BAW packages)
-      - BAW_INSTALL_CUSTOM_SCHEMA=${ENV_INSTALL_CUSTOM_SCHEMA:-true}
-      - BAW_WORKSPACE_SCHEMA=${ENV_BAW_WORKSPACE_SCHEMA:-DEV_WORKSPACE}
-      - BAW_WORKSPACE_PASSWORD=${ENV_BAW_WORKSPACE_PASSWORD:-}
-      - BAW_LIB_PASSWORD=${ENV_BAW_LIB_PASSWORD:-}
-      - BAW_LIB_LOG_PASSWORD=${ENV_BAW_LIB_LOG_PASSWORD:-}
-      - BAW_CONTAINER_NAME=${ENV_BAW_CONTAINER_NAME:-FREEPDB1}
-      - BAW_DB_ADMIN_USER=${ENV_DB_ADMIN_USER:-system}
+      # NOTE: APEX + Custom schema now installed in DATABASE container
+      # See: src/scripts/database/startup/
     volumes:
       - apex_logs_vol:/home/oracle/logs:Z
+      - ./src/sql:/opt/oracle/sql:z
+      # APEX software - shared with DB container (server downloads, DB installs)
+      - apex_software_vol:/opt/oracle/apex:z
     logging:
       driver: "json-file"
       options:
@@ -132,8 +148,8 @@ services:
       test: ["CMD", "curl", "-fsk", "https://localhost:3000/health"]
       interval: 30s
       timeout: 10s
-      retries: 3
-      start_period: 120s
+      retries: 5
+      start_period: 600s
     restart: unless-stopped
     networks:
       - apex_network
@@ -145,6 +161,60 @@ services:
         reservations:
           cpus: "0.25"
           memory: "256M"
+
+  # =============================================================================
+  # REVERSE PROXY - Traefik (default)
+  # =============================================================================
+  # Provides trusted HTTPS certificates for localhost without browser warnings.
+  # Alternative proxies available: Caddy, Nginx Proxy Manager
+  # See: proxy/ directory for alternative configurations
+  #
+  # To use a different proxy, set ENV_PROXY_TYPE in .env:
+  #   ENV_PROXY_TYPE=traefik  (default, recommended)
+  #   ENV_PROXY_TYPE=caddy    (simpler, localhost-focused)
+  #   ENV_PROXY_TYPE=npm      (web UI for configuration)
+  #
+  traefik:
+    image: docker.io/library/traefik:v3.6.6
+    container_name: apex-traefik-proxy
+    hostname: traefik
+    ports:
+      # High ports for rootless Podman (Fedora Kinoite)
+      # HTTPS-only - no HTTP listener
+      # Bind to localhost only (accessible via SSH tunnel from remote)
+      - "127.0.0.1:${ENV_PROXY_HTTPS_PORT:-10443}:8443"
+      - "127.0.0.1:${ENV_PROXY_ADMIN_PORT:-10081}:8081"
+    volumes:
+      - ./proxy/traefik/traefik.yml:/etc/traefik/traefik.yml:ro,z
+      - ./proxy/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro,z
+      # mkcert trusted certificates for localhost (no browser warnings!)
+      - ./proxy/traefik/certs:/etc/traefik/certs:ro,z
+      # Support both Docker and Podman socket
+      - ${XDG_RUNTIME_DIR:-/run/user/1000}/podman/podman.sock:/var/run/docker.sock:ro
+    depends_on:
+      baw-oracle-server:
+        condition: service_healthy
+    environment:
+      - TZ=${ENV_TIME_ZONE:-Europe/Budapest}
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - apex_network
+    labels:
+      - "traefik.enable=true"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "128M"
+        reservations:
+          cpus: "0.1"
+          memory: "32M"
 
 networks:
   apex_network:
@@ -158,3 +228,36 @@ volumes:
   apex_logs_vol:
     driver: local
     name: apex_logs_vol
+  # APEX software shared between containers (server downloads, DB installs)
+  apex_software_vol:
+    driver: local
+    name: apex_software_vol
+  traefik_certs:
+    driver: local
+    name: apex_traefik_certs
+
+secrets:
+  # Oracle encrypted secrets (required by official Oracle Database image)
+  oracle_pwd:
+    external: true
+  oracle_pwd_privkey:
+    external: true
+  # Project-specific secrets
+  apex-dev_db_password:
+    external: true
+  apex-dev_apex_admin_password:
+    external: true
+  apex-dev_apex_public_user_password:
+    external: true
+  apex-dev_apex_listener_password:
+    external: true
+  apex-dev_apex_rest_public_user_password:
+    external: true
+  apex-dev_dev_password:
+    external: true
+  apex-dev_workspace_password:
+    external: true
+  apex-dev_lib_password:
+    external: true
+  apex-dev_lib_log_password:
+    external: true

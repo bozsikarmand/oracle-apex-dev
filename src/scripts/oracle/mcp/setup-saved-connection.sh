@@ -2,6 +2,9 @@
 ################################################################################
 # Setup Saved SQLcl Connection for MCP
 # Creates the baw-ai-conn saved connection with credentials
+#
+# NOTE: With compliant passwords (only safe characters: _ - . # ! + =),
+# no URL encoding is needed. See docs/PASSWORD_REQUIREMENTS.md
 ################################################################################
 
 # Check required environment variables
@@ -23,6 +26,7 @@ echo "Setting up saved SQLcl connection..."
 rm -f /root/.sqlcl/connections.json 2>/dev/null
 
 # Create the saved connection using environment variables
+# With compliant passwords, no encoding needed
 /opt/oracle/sqlcl/bin/sql /nolog <<EOSQL
 CONNECT ${BAW_DB_MCP_USER}/${BAW_DB_PASSWORD}@//${BAW_DB_HOST}:${BAW_DB_PORT}/${BAW_DB_SERVICE}
 CONN -save baw-ai-conn -savepwd

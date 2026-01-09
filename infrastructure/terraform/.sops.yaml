@@ -1,0 +1,28 @@
+# SOPS Configuration for OpenTofu State Encryption
+#
+# This file configures SOPS to encrypt sensitive files using age.
+#
+# Setup:
+#   1. Generate age key: age-keygen -o ~/.config/sops/age/keys.txt
+#   2. Copy the public key (age1...) below
+#   3. Update the 'age' field with your public key
+#
+# Usage:
+#   Encrypt: sops -e file.tfvars > file.tfvars.enc
+#   Decrypt: sops -d file.tfvars.enc > file.tfvars
+
+creation_rules:
+  # OpenTofu/Terraform state files
+  - path_regex: \.tfstate$
+    age: >-
+      age1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+  # OpenTofu/Terraform variable files
+  - path_regex: (terraform|tofu)\.tfvars$
+    age: >-
+      age1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+  # Any .enc files (already encrypted, used for re-encryption)
+  - path_regex: \.enc$
+    age: >-
+      age1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx

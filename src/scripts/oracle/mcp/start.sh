@@ -34,12 +34,13 @@ echo "Connection: ${MCP_USER}@${BAW_DB_HOST}:${BAW_DB_PORT}/${BAW_DB_SERVICE}"
 
 # Start SQLcl MCP server
 # SQLcl 25.x+ has built-in MCP support via the 'mcp' command
-cd /opt/oracle/sqlcl/bin
+cd /opt/oracle/sqlcl/bin || exit 1
 
 # Export required environment variables
 export ORACLE_HOME=/opt/oracle/instantclient
 export LD_LIBRARY_PATH=/opt/oracle/instantclient:$LD_LIBRARY_PATH
-export JAVA_HOME=$(readlink -f /usr/bin/java | sed 's:/bin/java::')
+JAVA_HOME=$(readlink -f /usr/bin/java | sed 's:/bin/java::')
+export JAVA_HOME
 
 # Start MCP server
 ./sql -mcp -connect "$DB_CONNECTION"

@@ -1,6 +1,16 @@
--- Create workspace schema (e.g., DEV_WORKSPACE)
+-- Create workspace schema (e.g., CENTRAL)
 -- This schema will hold Java classes, PL/SQL packages, views, and synonyms
--- Run this script as SYSTEM user
+-- Run this script as SYSDBA (00_ prefix triggers SYSDBA execution)
+
+-- Switch to PDB (required when connecting as SYSDBA via OS auth)
+ALTER SESSION SET CONTAINER=&container_name;
+
+PROMPT ======================================
+PROMPT Creating workspace schema: &workspace_schema
+PROMPT ======================================
+
+SET SERVEROUTPUT ON SIZE UNLIMITED
+SET DEFINE ON
 
 -- Create the workspace user (password provided via substitution variable)
 -- Using IF NOT EXISTS pattern to make script idempotent
@@ -12,11 +22,11 @@ BEGIN
     WHERE username = UPPER('&workspace_schema');
 
     IF v_user_exists = 0 THEN
-        EXECUTE IMMEDIATE 'CREATE USER &workspace_schema IDENTIFIED BY "&lib_password"';
+        EXECUTE IMMEDIATE 'CREATE USER &workspace_schema IDENTIFIED BY "&workspace_password"';
         DBMS_OUTPUT.PUT_LINE('Created user: &workspace_schema');
     ELSE
         -- Update password if user exists
-        EXECUTE IMMEDIATE 'ALTER USER &workspace_schema IDENTIFIED BY "&lib_password"';
+        EXECUTE IMMEDIATE 'ALTER USER &workspace_schema IDENTIFIED BY "&workspace_password"';
         DBMS_OUTPUT.PUT_LINE('User &workspace_schema already exists - updated password');
     END IF;
 END;

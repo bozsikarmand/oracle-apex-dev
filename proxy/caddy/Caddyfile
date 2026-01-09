@@ -1,0 +1,57 @@
+# Caddy Reverse Proxy Configuration for Oracle APEX
+#
+# This provides trusted HTTPS certificates for localhost development
+# without needing to install anything on the host machine.
+#
+# Usage:
+#   ENV_ENABLE_CADDY=true ./install.sh
+#   or
+#   podman-compose -f docker-compose.yml -f docker-compose.caddy.yml up -d
+#
+# Access:
+#   https://localhost/ords/apex      (no browser warning!)
+#   https://apex.localhost/ords/apex (alternative)
+#
+
+# Main localhost entry point
+localhost {
+    # Reverse proxy to APEX/ORDS server
+    reverse_proxy /ords/* apex-oracle-server:9443 {
+        transport http {
+            tls_insecure_skip_verify
+        }
+    }
+
+    # APEX static images
+    reverse_proxy /i/* apex-oracle-server:9443 {
+        transport http {
+            tls_insecure_skip_verify
+        }
+    }
+
+    # Health endpoint proxy
+    reverse_proxy /health apex-oracle-server:3000 {
+        transport http {
+            tls_insecure_skip_verify
+        }
+    }
+
+    # Root redirect to APEX
+    redir / /ords/apex permanent
+}
+
+# Alternative: apex.localhost domain
+apex.localhost {
+    reverse_proxy apex-oracle-server:9443 {
+        transport http {
+            tls_insecure_skip_verify
+        }
+    }
+    redir / /ords/apex permanent
+}
+
+# Health check endpoint for Caddy itself
+:2019 {
+    metrics
+    respond /health "OK" 200
+}

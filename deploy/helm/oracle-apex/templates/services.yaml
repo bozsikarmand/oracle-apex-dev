@@ -1,0 +1,55 @@
+{{- if .Values.database.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "oracle-apex.fullname" . }}-database
+  labels:
+    {{- include "oracle-apex.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+spec:
+  type: ClusterIP
+  ports:
+    - port: 1521
+      targetPort: oracle
+      protocol: TCP
+      name: oracle
+    - port: 5500
+      targetPort: em-express
+      protocol: TCP
+      name: em-express
+  selector:
+    {{- include "oracle-apex.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+---
+{{- end }}
+{{- if .Values.server.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "oracle-apex.fullname" . }}-server
+  labels:
+    {{- include "oracle-apex.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.ports.ords }}
+      targetPort: https
+      protocol: TCP
+      name: https
+    - port: {{ .Values.service.ports.health }}
+      targetPort: health
+      protocol: TCP
+      name: health
+    - port: {{ .Values.service.ports.metrics }}
+      targetPort: metrics
+      protocol: TCP
+      name: metrics
+  selector:
+    {{- include "oracle-apex.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+{{- end }}

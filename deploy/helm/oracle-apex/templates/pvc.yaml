@@ -1,0 +1,53 @@
+{{- if and .Values.server.enabled .Values.server.persistence.config.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "oracle-apex.fullname" . }}-ords-config
+  labels:
+    {{- include "oracle-apex.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.global.storageClass }}
+  storageClassName: {{ .Values.global.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.server.persistence.config.size | quote }}
+---
+{{- end }}
+{{- if and .Values.server.enabled .Values.server.persistence.ssl.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "oracle-apex.fullname" . }}-ssl
+  labels:
+    {{- include "oracle-apex.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.global.storageClass }}
+  storageClassName: {{ .Values.global.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.server.persistence.ssl.size | quote }}
+---
+{{- end }}
+{{- if and .Values.server.enabled .Values.server.persistence.images.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "oracle-apex.fullname" . }}-images
+  labels:
+    {{- include "oracle-apex.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.global.storageClass }}
+  storageClassName: {{ .Values.global.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.server.persistence.images.size | quote }}
+{{- end }}

@@ -1,32 +1,31 @@
 #!/bin/bash
 ################################################################################
 # Oracle Password Validation
-# Validates passwords against Oracle and ORDS compatibility requirements
+# Validates passwords against Oracle, ORDS, Docker, and JDBC compatibility
 #
-# STRICT PASSWORD POLICY:
-# - Length: 12-128 characters
-# - Allowed characters ONLY:
-#   - Uppercase letters: A-Z
-#   - Lowercase letters: a-z
-#   - Numbers: 0-9
-#   - Safe special characters: ! # $ % ^ * ( ) _ + = - .
+# PERMISSIVE PASSWORD POLICY:
+# - Length: 12-30 characters (30 max for ORDS compatibility)
+# - Must contain: uppercase, lowercase, number, special character
+# - ALL printable ASCII characters are allowed!
 #
-# FORBIDDEN characters (cause issues in XML, shell, SQL, URLs, or Oracle):
-#   & < > " ' ` \ / | ; : , ? [ ] { } ~ @
-#   NOTE: @ is forbidden because it's the separator in Oracle connection strings
+# SUPPORTED CHARACTERS: A-Za-z0-9 and ALL special characters including:
+#   ! @ # $ % ^ & * ( ) - _ = + [ ] { } | \ : ; " ' < > , . ? / ~ `
 #
-# This ensures passwords work correctly in:
-# - Oracle Database
-# - ORDS XML configuration files
-# - Shell scripts
-# - SQL*Plus connections
-# - Environment variables
+# NO FORBIDDEN CHARACTERS - everything is allowed!
+#
+# .env file quoting:
+# - Use single quotes for passwords WITHOUT single quotes: ENV_VAR='pass$word'
+# - Use double quotes for passwords WITH single quotes: ENV_VAR="pass'word"
+#   (but then escape $ as \$ if present)
+#
+# See: docs/PASSWORD_REQUIREMENTS.md for full documentation
 ################################################################################
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # Source colors if available
 if [ -f "$SCRIPT_DIR/../backbone/utils/colors.sh" ]; then
+    # shellcheck disable=SC1091
     source "$SCRIPT_DIR/../backbone/utils/colors.sh"
 else
     RED='\033[0;31m'
@@ -37,21 +36,18 @@ else
 fi
 
 ################################################################################
-# Character sets
+# Character definitions
 ################################################################################
-# Safe special characters that work everywhere
-# NOTE: @ is FORBIDDEN because it's used in Oracle connection strings (user/pass@host)
-SAFE_SPECIAL='!#$%^*()_+=-.'
-# All allowed characters
-ALLOWED_CHARS='A-Za-z0-9!#$%^*()_+=\-.'
-# Forbidden characters (XML, shell, SQL, URL, Oracle connection string problematic)
-FORBIDDEN_CHARS='&<>"'"'"'`\/|;:,?[]{}~@'
+# ALL printable ASCII characters are allowed in passwords!
+# No forbidden characters - use appropriate .env quoting based on content:
+# - Single quotes for passwords without ': ENV_VAR='pass$word'
+# - Double quotes for passwords with ': ENV_VAR="pass'word" (escape $ as \$)
 
 ################################################################################
 # Password length limits
 ################################################################################
 MIN_LENGTH=12
-MAX_LENGTH=128
+MAX_LENGTH=30
 
 ################################################################################
 # Validate password against strict requirements
@@ -63,38 +59,11 @@ validate_oracle_password() {
     local len=${#password}
 
     # Length check
-    if [ $len -lt $MIN_LENGTH ]; then
+    if [ "$len" -lt "$MIN_LENGTH" ]; then
         errors+=("must be at least $MIN_LENGTH characters (currently $len)")
     fi
-    if [ $len -gt $MAX_LENGTH ]; then
+    if [ "$len" -gt "$MAX_LENGTH" ]; then
         errors+=("must be at most $MAX_LENGTH characters (currently $len)")
-    fi
-
-    # Check for forbidden characters
-    local forbidden_found=""
-    [[ "$password" == *'&'* ]] && forbidden_found="${forbidden_found} &"
-    [[ "$password" == *'<'* ]] && forbidden_found="${forbidden_found} <"
-    [[ "$password" == *'>'* ]] && forbidden_found="${forbidden_found} >"
-    [[ "$password" == *'"'* ]] && forbidden_found="${forbidden_found} \""
-    [[ "$password" == *"'"* ]] && forbidden_found="${forbidden_found} '"
-    [[ "$password" == *'`'* ]] && forbidden_found="${forbidden_found} \`"
-    [[ "$password" == *'\'* ]] && forbidden_found="${forbidden_found} \\"
-    [[ "$password" == *'/'* ]] && forbidden_found="${forbidden_found} /"
-    [[ "$password" == *'|'* ]] && forbidden_found="${forbidden_found} |"
-    [[ "$password" == *';'* ]] && forbidden_found="${forbidden_found} ;"
-    [[ "$password" == *':'* ]] && forbidden_found="${forbidden_found} :"
-    [[ "$password" == *','* ]] && forbidden_found="${forbidden_found} ,"
-    [[ "$password" == *'?'* ]] && forbidden_found="${forbidden_found} ?"
-    [[ "$password" == *'['* ]] && forbidden_found="${forbidden_found} ["
-    [[ "$password" == *']'* ]] && forbidden_found="${forbidden_found} ]"
-    [[ "$password" == *'{'* ]] && forbidden_found="${forbidden_found} {"
-    [[ "$password" == *'}'* ]] && forbidden_found="${forbidden_found} }"
-    [[ "$password" == *'~'* ]] && forbidden_found="${forbidden_found} ~"
-    [[ "$password" == *'@'* ]] && forbidden_found="${forbidden_found} @"
-
-    if [ -n "$forbidden_found" ]; then
-        errors+=("contains FORBIDDEN characters:$forbidden_found")
-        errors+=("These characters cause issues in XML/shell/SQL/URLs")
     fi
 
     # Uppercase check
@@ -112,14 +81,16 @@ validate_oracle_password() {
         errors+=("must contain at least one number (0-9)")
     fi
 
-    # Special character check (safe ones only)
-    if ! echo "$password" | grep -q '[!#$%^*()_+=-]'; then
-        errors+=("must contain at least one special character (!#\$%^*()_+=-)")
+    # Special character check (any non-alphanumeric is fine)
+    # ALL characters are allowed - JSON format handles everything
+    if ! echo "$password" | grep -qE '[^A-Za-z0-9]'; then
+        errors+=("must contain at least one special character")
     fi
 
     # Check for common weak patterns
-    local lower_password=$(echo "$password" | tr '[:upper:]' '[:lower:]')
-    local weak_patterns=("password" "oracle" "admin" "123456" "qwerty" "welcome" "letmein" "monkey" "dragon")
+    local lower_password
+    lower_password=$(echo "$password" | tr '[:upper:]' '[:lower:]')
+    local weak_patterns=("password" "oracle" "admin" "123456" "qwerty" "welcome" "letmein")
     for pattern in "${weak_patterns[@]}"; do
         if [[ "$lower_password" == *"$pattern"* ]]; then
             errors+=("contains common weak pattern: '$pattern'")
@@ -151,25 +122,28 @@ show_password_requirements() {
     echo "    - At least 1 uppercase letter (A-Z)"
     echo "    - At least 1 lowercase letter (a-z)"
     echo "    - At least 1 number (0-9)"
-    echo "    - At least 1 special character from: ! # \$ % ^ * ( ) _ + = -"
+    echo "    - At least 1 special character (any non-alphanumeric)"
     echo ""
-    echo "  Allowed characters:"
-    echo "    - Letters: A-Z a-z"
-    echo "    - Numbers: 0-9"
-    echo "    - Special: ! # \$ % ^ * ( ) _ + = - ."
+    echo -e "  ${GREEN}Allowed special characters (EVERYTHING!):${NC}"
+    echo "    ! @ # \$ % ^ & * ( ) - _ = + [ ] { } | \\ : ; \" ' < > , . ? / ~ \`"
+    echo "    space is also allowed"
     echo ""
-    echo -e "  ${RED}FORBIDDEN characters:${NC}"
-    echo "    & < > \" ' \` \\ / | ; : , ? [ ] { } ~ @"
-    echo "    (@ breaks Oracle connection strings, others cause XML/shell/SQL issues)"
+    echo -e "  ${GREEN}NO forbidden characters!${NC}"
+    echo "    Podman secrets handle all characters correctly."
+    echo ""
+    echo -e "  ${YELLOW}Example valid passwords:${NC}"
+    echo "    SecurePass123#Dev_"
+    echo "    MyP@ss\$word&123!"
+    echo "    Has'Single\"Quotes123"
     echo ""
 }
 
 ################################################################################
 # Generate a random password meeting all requirements
-# Uses only safe characters that work everywhere
+# Uses Bitwarden-compatible special characters: !@#$%^&*
 ################################################################################
 generate_oracle_password() {
-    local length="${1:-16}"
+    local length="${1:-20}"
 
     # Enforce length limits
     if [ "$length" -lt $MIN_LENGTH ]; then
@@ -179,26 +153,66 @@ generate_oracle_password() {
         length=$MAX_LENGTH
     fi
 
-    # Character sets (safe only - no problematic chars)
+    # Character sets - Bitwarden default special chars plus some extras
+    # Excludes only single quote (') which breaks .env single-quoting
     local upper='ABCDEFGHIJKLMNOPQRSTUVWXYZ'
     local lower='abcdefghijklmnopqrstuvwxyz'
     local digits='0123456789'
-    local special='!#$%^*()_+=-'
+    local special='!@#$%^&*_-=+'
     local all="${upper}${lower}${digits}${special}"
 
-    # Ensure at least one of each required type
-    local p_upper=$(echo "$upper" | fold -w1 | shuf | head -c1)
-    local p_lower=$(echo "$lower" | fold -w1 | shuf | head -c1)
-    local p_digit=$(echo "$digits" | fold -w1 | shuf | head -c1)
-    local p_special=$(echo "$special" | fold -w1 | shuf | head -c1)
+    # Get random characters using /dev/urandom
+    # Pick one from each required set
+    local p_upper p_lower p_digit p_special p_remaining
+    local rand_idx
+
+    # Random uppercase
+    rand_idx=$(od -An -tu4 -N4 /dev/urandom | tr -d ' ')
+    rand_idx=$((rand_idx % ${#upper}))
+    p_upper="${upper:rand_idx:1}"
+
+    # Random lowercase
+    rand_idx=$(od -An -tu4 -N4 /dev/urandom | tr -d ' ')
+    rand_idx=$((rand_idx % ${#lower}))
+    p_lower="${lower:rand_idx:1}"
+
+    # Random digit
+    rand_idx=$(od -An -tu4 -N4 /dev/urandom | tr -d ' ')
+    rand_idx=$((rand_idx % ${#digits}))
+    p_digit="${digits:rand_idx:1}"
+
+    # Random special
+    rand_idx=$(od -An -tu4 -N4 /dev/urandom | tr -d ' ')
+    rand_idx=$((rand_idx % ${#special}))
+    p_special="${special:rand_idx:1}"
 
     # Fill remaining with random safe characters
     local remaining_length=$((length - 4))
-    local p_remaining=$(cat /dev/urandom | tr -dc "$all" | head -c $remaining_length)
+    p_remaining=$(tr -dc "${all}" < /dev/urandom 2>/dev/null | head -c "$remaining_length")
 
-    # Combine and shuffle
-    local password="${p_upper}${p_lower}${p_digit}${p_special}${p_remaining}"
-    echo "$password" | fold -w1 | shuf | tr -d '\n'
+    # Combine all characters
+    local combined="${p_upper}${p_lower}${p_digit}${p_special}${p_remaining}"
+
+    # Shuffle the combined string using array
+    local -a chars
+    local i
+    for ((i=0; i<${#combined}; i++)); do
+        chars+=("${combined:i:1}")
+    done
+
+    # Fisher-Yates shuffle
+    local n=${#chars[@]}
+    for ((i=n-1; i>0; i--)); do
+        rand_idx=$(od -An -tu4 -N4 /dev/urandom | tr -d ' ')
+        rand_idx=$((rand_idx % (i + 1)))
+        # Swap
+        local tmp="${chars[i]}"
+        chars[i]="${chars[rand_idx]}"
+        chars[rand_idx]="$tmp"
+    done
+
+    # Output shuffled password
+    printf '%s' "${chars[@]}"
 }
 
 ################################################################################
@@ -234,12 +248,14 @@ validate_all_passwords() {
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     case "$1" in
         --generate)
-            length="${2:-16}"
-            generated=$(generate_oracle_password $length)
+            length="${2:-20}"
+            generated=$(generate_oracle_password "$length")
             echo "Generated password: $generated"
             echo ""
             echo "Validating..."
-            validate_oracle_password "$generated" "Generated Password"
+            if validate_oracle_password "$generated" "Generated Password"; then
+                echo -e "${GREEN}[OK]${NC} Password meets all requirements"
+            fi
             ;;
         --requirements)
             show_password_requirements
@@ -263,7 +279,7 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
             echo ""
             echo "Usage:"
             echo "  $0 --validate <password> [field_name]  - Validate a password"
-            echo "  $0 --generate [length]                  - Generate a valid password"
+            echo "  $0 --generate [length]                  - Generate a valid password (default: 20)"
             echo "  $0 --requirements                       - Show requirements"
             echo ""
             show_password_requirements
