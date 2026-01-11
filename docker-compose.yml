@@ -139,6 +139,9 @@ services:
       - ./src/sql:/opt/oracle/sql:z
       # APEX software - shared with DB container (server downloads, DB installs)
       - apex_software_vol:/opt/oracle/apex:z
+      # mkcert certificates for trusted HTTPS (optional - falls back to self-signed)
+      # Generate with: mkcert -cert-file server.crt -key-file server.key localhost 127.0.0.1 apex-server
+      - ./certs/mkcert:/opt/oracle/ssl/mkcert:ro,z
     logging:
       driver: "json-file"
       options:

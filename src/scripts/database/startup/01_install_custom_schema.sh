@@ -7,6 +7,10 @@
 #
 # Location: /opt/oracle/scripts/startup/01_install_custom_schema.sh
 # The Oracle container automatically runs scripts in this directory after DB startup.
+#
+# IMPORTANT: This script uses a marker file to ensure it only runs ONCE.
+# The marker is stored in the persistent data volume, so it survives restarts.
+# To force re-installation, delete the marker file or set BAW_FORCE_REINSTALL=true
 ################################################################################
 
 set -e
@@ -29,6 +33,20 @@ echo -e "${CYAN}========================================"
 echo " Custom Schema Installation (Database)"
 echo "========================================${NC}"
 echo ""
+
+################################################################################
+# Marker file for first-run detection
+# Stored in persistent volume so it survives container restarts
+################################################################################
+MARKER_DIR="/opt/oracle/oradata/.apex_installed"
+MARKER_FILE="${MARKER_DIR}/custom_schema_installed.marker"
+
+# Check if this is a restart (marker exists) and force reinstall is not set
+if [ -f "${MARKER_FILE}" ] && [ "${BAW_FORCE_REINSTALL:-false}" != "true" ]; then
+    log_info "Custom schema already installed (marker: ${MARKER_FILE})"
+    log_info "Skipping installation. To reinstall, set BAW_FORCE_REINSTALL=true"
+    exit 0
+fi
 
 ################################################################################
 # Check if custom schema installation is enabled
@@ -113,6 +131,19 @@ else
     log_warn "Custom schema script not found at $CUSTOM_SCHEMA_SCRIPT"
     log_info "Skipping custom schema installation"
 fi
+
+################################################################################
+# Create marker file to prevent re-installation on restart
+################################################################################
+mkdir -p "${MARKER_DIR}"
+cat > "${MARKER_FILE}" << EOF
+# Custom Schema Installation Marker
+# This file prevents re-installation on container restart
+# Delete this file or set BAW_FORCE_REINSTALL=true to reinstall
+installed_at=$(date -Iseconds)
+workspace_schema=${BAW_WORKSPACE_SCHEMA:-CENTRAL}
+EOF
+log_success "Installation marker created: ${MARKER_FILE}"
 
 echo ""
 log_success "Database startup script completed"

@@ -1,7 +1,15 @@
 #!/bin/bash
 ################################################################################
 # SSL Certificate Setup Script
-# Creates self-signed certificates for ORDS HTTPS
+# Creates certificates for ORDS HTTPS
+#
+# Supports two modes:
+# 1. mkcert (preferred) - Uses mkcert CA for browser-trusted certificates
+# 2. self-signed (fallback) - Creates self-signed certificates
+#
+# To use mkcert certificates:
+# - Mount mkcert-generated certs to /opt/oracle/ssl/mkcert/
+# - Or set BAW_SSL_CERT and BAW_SSL_KEY environment variables
 ################################################################################
 
 set -e
@@ -23,9 +31,14 @@ log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 
 # Configuration
 SSL_DIR="/opt/oracle/ssl"
+MKCERT_DIR="${SSL_DIR}/mkcert"
 CERT_DAYS=365
 HOSTNAME="${BAW_SSL_HOSTNAME:-localhost}"
 HTTPS_PORT="${BAW_HTTPS_PORT:-9443}"
+
+# External certificate paths (can be set via environment)
+EXTERNAL_CERT="${BAW_SSL_CERT:-}"
+EXTERNAL_KEY="${BAW_SSL_KEY:-}"
 
 echo ""
 echo "=============================================="
@@ -37,22 +50,79 @@ echo ""
 log_info "Creating SSL directory..."
 mkdir -p ${SSL_DIR}
 
-# Generate private key and self-signed certificate
-log_info "Generating self-signed certificate for: ${HOSTNAME}"
+################################################################################
+# Certificate Selection Logic
+# Priority: 1. Environment vars, 2. mkcert mount, 3. self-signed
+################################################################################
 
-openssl req -x509 -nodes -days ${CERT_DAYS} \
-    -newkey rsa:2048 \
-    -keyout ${SSL_DIR}/server.key \
-    -out ${SSL_DIR}/server.crt \
-    -subj "/C=HU/ST=Budapest/L=Budapest/O=Development/OU=APEX/CN=${HOSTNAME}" \
-    -addext "subjectAltName=DNS:${HOSTNAME},DNS:localhost,DNS:apex-server,IP:127.0.0.1"
+use_mkcert_certs() {
+    # Check for mkcert certificates in mounted directory
+    if [ -f "${MKCERT_DIR}/server.crt" ] && [ -f "${MKCERT_DIR}/server.key" ]; then
+        log_info "Found mkcert certificates in ${MKCERT_DIR}"
+        cp "${MKCERT_DIR}/server.crt" "${SSL_DIR}/server.crt"
+        cp "${MKCERT_DIR}/server.key" "${SSL_DIR}/server.key"
+        chmod 600 ${SSL_DIR}/server.key
+        chmod 644 ${SSL_DIR}/server.crt
+        log_success "Using mkcert certificates (browser-trusted)"
+        return 0
+    fi
+    return 1
+}
 
-# Set permissions
-chmod 600 ${SSL_DIR}/server.key
-chmod 644 ${SSL_DIR}/server.crt
+use_external_certs() {
+    # Check for externally provided certificates via environment
+    if [ -n "${EXTERNAL_CERT}" ] && [ -n "${EXTERNAL_KEY}" ]; then
+        if [ -f "${EXTERNAL_CERT}" ] && [ -f "${EXTERNAL_KEY}" ]; then
+            log_info "Using external certificates from environment"
+            cp "${EXTERNAL_CERT}" "${SSL_DIR}/server.crt"
+            cp "${EXTERNAL_KEY}" "${SSL_DIR}/server.key"
+            chmod 600 ${SSL_DIR}/server.key
+            chmod 644 ${SSL_DIR}/server.crt
+            log_success "External certificates configured"
+            return 0
+        else
+            log_warn "External cert paths specified but files not found"
+            log_warn "  BAW_SSL_CERT: ${EXTERNAL_CERT}"
+            log_warn "  BAW_SSL_KEY: ${EXTERNAL_KEY}"
+        fi
+    fi
+    return 1
+}
 
-log_success "Certificate created: ${SSL_DIR}/server.crt"
-log_success "Private key created: ${SSL_DIR}/server.key"
+generate_self_signed() {
+    # Fallback: Generate self-signed certificate
+    log_warn "Generating self-signed certificate (browser will show warning)"
+    log_info "To avoid browser warnings, use mkcert:"
+    log_info "  1. Install mkcert on host: mkcert -install"
+    log_info "  2. Generate certs: mkcert -cert-file server.crt -key-file server.key localhost 127.0.0.1 apex-server"
+    log_info "  3. Mount to container: ${MKCERT_DIR}/"
+    echo ""
+
+    openssl req -x509 -nodes -days ${CERT_DAYS} \
+        -newkey rsa:2048 \
+        -keyout ${SSL_DIR}/server.key \
+        -out ${SSL_DIR}/server.crt \
+        -subj "/C=HU/ST=Budapest/L=Budapest/O=Development/OU=APEX/CN=${HOSTNAME}" \
+        -addext "subjectAltName=DNS:${HOSTNAME},DNS:localhost,DNS:apex-server,IP:127.0.0.1"
+
+    chmod 600 ${SSL_DIR}/server.key
+    chmod 644 ${SSL_DIR}/server.crt
+
+    log_success "Self-signed certificate created"
+}
+
+# Try certificate sources in priority order
+if use_external_certs; then
+    log_info "Certificate source: external (environment)"
+elif use_mkcert_certs; then
+    log_info "Certificate source: mkcert (mounted)"
+else
+    generate_self_signed
+    log_info "Certificate source: self-signed (fallback)"
+fi
+
+log_success "Certificate: ${SSL_DIR}/server.crt"
+log_success "Private key: ${SSL_DIR}/server.key"
 
 # Create PKCS12 keystore for Java/ORDS
 log_info "Creating PKCS12 keystore for ORDS..."

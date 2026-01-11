@@ -9,6 +9,10 @@
 # The Oracle container automatically runs scripts in this directory after DB startup.
 #
 # NOTE: This runs BEFORE 01_install_custom_schema.sh (alphabetical order)
+#
+# IMPORTANT: This script uses a marker file to ensure it only runs ONCE.
+# The marker is stored in the persistent data volume, so it survives restarts.
+# To force re-installation, delete the marker file or set BAW_FORCE_REINSTALL=true
 ################################################################################
 
 set -e
@@ -31,6 +35,20 @@ echo -e "${CYAN}========================================"
 echo " APEX Installation (Database Container)"
 echo "========================================${NC}"
 echo ""
+
+################################################################################
+# Marker file for first-run detection
+# Stored in persistent volume so it survives container restarts
+################################################################################
+MARKER_DIR="/opt/oracle/oradata/.apex_installed"
+MARKER_FILE="${MARKER_DIR}/apex_installed.marker"
+
+# Check if this is a restart (marker exists) and force reinstall is not set
+if [ -f "${MARKER_FILE}" ] && [ "${BAW_FORCE_REINSTALL:-false}" != "true" ]; then
+    log_info "APEX already installed (marker: ${MARKER_FILE})"
+    log_info "Skipping installation. To reinstall, set BAW_FORCE_REINSTALL=true"
+    exit 0
+fi
 
 ################################################################################
 # Check if APEX installation is enabled
@@ -412,6 +430,22 @@ FROM dba_users WHERE username LIKE 'APEX%';
 
 EXIT
 EOF
+
+################################################################################
+# Create marker file to prevent re-installation on restart
+################################################################################
+mkdir -p "${MARKER_DIR}"
+cat > "${MARKER_FILE}" << EOF
+# APEX Installation Marker
+# This file prevents re-installation on container restart
+# Delete this file or set BAW_FORCE_REINSTALL=true to reinstall
+installed_at=$(date -Iseconds)
+apex_version=$(sqlplus -s "/ as sysdba" <<< "SET HEADING OFF FEEDBACK OFF PAGESIZE 0
+ALTER SESSION SET CONTAINER=${DB_SERVICE};
+SELECT version FROM dba_registry WHERE comp_id='APEX';
+EXIT" 2>/dev/null | tr -d '[:space:]')
+EOF
+log_success "Installation marker created: ${MARKER_FILE}"
 
 echo ""
 log_success "APEX installation script completed"

@@ -217,6 +217,10 @@ ssh_config
 known_hosts
 .ssh/
 
+# SSL Certificates (mkcert and others)
+certs/
+!certs/README.md
+
 # ===========================================
 # Project Specific Exclusions
 # ===========================================

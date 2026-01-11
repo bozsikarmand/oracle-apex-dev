@@ -38,7 +38,13 @@
       "Bash(flatpak-spawn --host:*)",
       "Bash(podman run:*)",
       "Bash(/usr/bin/podman run:*)",
-      "Bash(tree:*)"
+      "Bash(tree:*)",
+      "Bash(find:*)",
+      "Bash(git -C /var/home/abozsik/Projects/oracle-apex-dev log --oneline -20)",
+      "Bash(git -C /var/home/abozsik/Projects/oracle-apex-dev show --stat b531eef)",
+      "Bash(git branch:*)",
+      "Bash(openssl s_client:*)",
+      "Bash(openssl x509:*)"
     ]
   }
 }
