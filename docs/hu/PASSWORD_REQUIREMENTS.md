@@ -1,6 +1,6 @@
 # Jelszó Követelmények az Oracle APEX Fejlesztői Környezethez
 
-**[English version](PASSWORD_REQUIREMENTS.md)**
+**[English version](../en/PASSWORD_REQUIREMENTS.md)**
 
 Ez a dokumentum ismerteti a jelszó követelményeket és korlátozásokat az Oracle APEX Fejlesztői Környezet összes jelszó változójára.
 

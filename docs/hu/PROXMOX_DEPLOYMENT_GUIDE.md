@@ -1,6 +1,6 @@
 # Oracle APEX Proxmox Production Deployment - Teljes Útmutató
 
-**[English version](PROXMOX_DEPLOYMENT_GUIDE_EN.md)**
+**[English version](../en/PROXMOX_DEPLOYMENT_GUIDE.md)**
 
 Ez az útmutató lépésről lépésre végigvezet az Oracle APEX automatikus telepítésén Proxmox virtualizációs környezetben OpenTofu (Terraform) segítségével.
 

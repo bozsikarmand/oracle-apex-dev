@@ -1,6 +1,6 @@
 # Production Deployment Guide
 
-**[Magyar verzió / Hungarian version](PRODUCTION_DEPLOYMENT_HU.md)**
+**[Magyar verzió / Hungarian version](../hu/PRODUCTION_DEPLOYMENT.md)**
 
 Oracle APEX production deployment with Cloudflare Tunnel + Traefik + Tomcat architecture.
 

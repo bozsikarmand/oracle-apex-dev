@@ -1,6 +1,6 @@
 # Éles Telepítési Útmutató
 
-**[English version](PRODUCTION_DEPLOYMENT.md)**
+**[English version](../en/PRODUCTION_DEPLOYMENT.md)**
 
 Oracle APEX éles telepítés Cloudflare Tunnel + Traefik + Tomcat architektúrával.
 

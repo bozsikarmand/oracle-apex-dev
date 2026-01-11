@@ -2,7 +2,7 @@
 
 This guide walks you through the automated deployment of Oracle APEX in a Proxmox virtualization environment using OpenTofu (Terraform).
 
-**[Magyar verzió / Hungarian version](PROXMOX_DEPLOYMENT_GUIDE.md)**
+**[Magyar verzió / Hungarian version](../hu/PROXMOX_DEPLOYMENT_GUIDE.md)**
 
 ---
 

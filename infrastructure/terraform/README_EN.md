@@ -2,7 +2,7 @@
 
 Terraform configuration for automated Oracle APEX deployment on Proxmox VM.
 
-**[Magyar verzió / Hungarian version](README.md)**
+**[Magyar verzió / Hungarian version](README.md)** | **[Docs](../../docs/en/PROXMOX_DEPLOYMENT_GUIDE.md)**
 
 ## Architecture
 
