@@ -1,6 +1,131 @@
 # Scripts Directory
 
-Organized collection of scripts for Oracle Database 23ai management and operations.
+Organized collection of scripts for Oracle Database 26ai management and operations.
+
+---
+
+## 🚀 Gyors Kezdés Új Fejlesztőknek / Getting Started for New Developers
+
+### Előfeltételek / Prerequisites
+
+- **Docker** (24.0+) vagy **Podman** (4.0+)
+- **Git**
+- **8GB+ RAM** (ajánlott: 16GB)
+- **20GB+ szabad tárhely**
+
+### 1. Projekt klónozása / Clone the Project
+
+```bash
+git clone https://gitlab.com/your-username/oracle-apex-dev.git
+cd oracle-apex-dev
+```
+
+### 2. Környezet konfigurálása / Configure Environment
+
+```bash
+# Másold le a példa .env fájlt
+cp .env.example .env
+
+# Szerkeszd és állítsd be a jelszavakat (KÖTELEZŐ!)
+nano .env   # vagy: code .env
+
+# Fontos változók:
+# - ENV_DB_PASSWORD: Oracle DB jelszó (min. 12 karakter)
+# - ENV_APEX_ADMIN_PASSWORD: APEX admin jelszó
+# - ENV_APEX_ADMIN_EMAIL: APEX admin email
+```
+
+**Jelszó szabályok:**
+- 12-30 karakter
+- Nagybetű + kisbetű + szám + speciális karakter
+- **Tiltott karakterek:** `! # @ $ % ^ & * ( ) [ ] { } | \ ; : ' " < > , . ? /`
+- **Használható:** `~ - _ + =`
+
+### 3. Konténerek indítása / Start Containers
+
+```bash
+# Docker használata
+docker compose up -d
+
+# VAGY Podman használata
+podman-compose up -d
+```
+
+### 4. Várakozás az inicializálásra / Wait for Initialization
+
+Az első indítás **10-20 percet** vesz igénybe (APEX telepítés).
+
+```bash
+# Logok figyelése
+docker compose logs -f
+
+# Vagy csak a szerver logok
+docker logs -f baw-server
+```
+
+**Sikeres indítás jelei:**
+```
+✓ APEX installation completed
+✓ ORDS started on port 9443
+✓ Health server running on port 3000
+```
+
+### 5. APEX elérése / Access APEX
+
+Böngészőben nyisd meg: **https://localhost:9443/ords/apex**
+
+**Első belépés:**
+| Mező | Érték |
+|------|-------|
+| Workspace | `INTERNAL` |
+| Username | `ADMIN` |
+| Password | `.env` fájlban megadott `ENV_APEX_ADMIN_PASSWORD` |
+
+### 6. Hasznos parancsok / Useful Commands
+
+```bash
+# Konténerek állapota
+docker compose ps
+
+# Adatbázis kapcsolat SQLcl-lel
+docker exec -it baw-server sqlcl
+
+# Adatbázis kapcsolat SQL*Plus-szal
+docker exec -it baw-server sqlplus
+
+# Health check
+docker exec -it baw-server healthcheck
+
+# Logok megtekintése
+docker compose logs -f baw-server
+
+# Leállítás
+docker compose down
+
+# Teljes újraindítás (adatok törlése nélkül)
+docker compose down && docker compose up -d
+
+# Teljes reset (ADATOK TÖRLÉSÉVEL!)
+docker compose down -v && docker compose up -d
+```
+
+### Hibaelhárítás / Troubleshooting
+
+| Probléma | Megoldás |
+|----------|----------|
+| "Port already in use" | `sudo lsof -i :1521` és állítsd le a foglalt szolgáltatást |
+| APEX nem elérhető | Várj még néhány percet, nézd a logokat |
+| "ORA-" hibák | Ellenőrizd a jelszó szabályokat a `.env` fájlban |
+| Lassú indulás | Első alkalommal normális, utána gyorsabb |
+
+### További dokumentáció / More Documentation
+
+- **Fő README:** [README.md](../../README.md) (angol)
+- **Magyar README:** [README_HU.md](../../README_HU.md)
+- **Proxmox telepítés:** [docs/PROXMOX_DEPLOYMENT_GUIDE.md](../../docs/PROXMOX_DEPLOYMENT_GUIDE.md)
+- **APEX scriptek:** [oracle/apex/README.md](oracle/apex/README.md)
+
+---
 
 ## 📁 Directory Structure
 
