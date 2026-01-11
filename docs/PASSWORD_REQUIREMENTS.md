@@ -1,5 +1,7 @@
 # Password Requirements for Oracle APEX Development Environment
 
+**[Magyar verzió / Hungarian version](PASSWORD_REQUIREMENTS_HU.md)**
+
 This document describes the password requirements and limitations for all password variables in the Oracle APEX Development Environment.
 
 ## Summary Table

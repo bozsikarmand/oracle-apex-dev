@@ -1,5 +1,7 @@
 # Oracle APEX Proxmox Infrastructure
 
+**[English version](README_EN.md)**
+
 Terraform konfiguráció Oracle APEX automatikus telepítéséhez Proxmox VM-en.
 
 ## Architektúra

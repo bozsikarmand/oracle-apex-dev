@@ -2,149 +2,151 @@
 
 Organized collection of scripts for Oracle Database 26ai management and operations.
 
+**[Magyar verzió / Hungarian version](README_HU.md)**
+
 ---
 
-## 🚀 Gyors Kezdés Új Fejlesztőknek / Getting Started for New Developers
+## 🚀 Quick Start for New Developers
 
-### Előfeltételek / Prerequisites
+### Prerequisites
 
-- **Docker** (24.0+) vagy **Podman** (4.0+)
+- **Docker** (24.0+) or **Podman** (4.0+)
 - **Git**
-- **8GB+ RAM** (ajánlott: 16GB)
-- **20GB+ szabad tárhely**
+- **8GB+ RAM** (recommended: 16GB)
+- **20GB+ free disk space**
 
-### 1. Projekt klónozása / Clone the Project
+### 1. Clone the Project
 
 ```bash
 git clone https://gitlab.com/your-username/oracle-apex-dev.git
 cd oracle-apex-dev
 ```
 
-### 2. Környezet konfigurálása / Configure Environment
+### 2. Configure Environment
 
 ```bash
-# Másold le a példa .env fájlt
+# Copy the example .env file
 cp .env.example .env
 
-# Szerkeszd és állítsd be a jelszavakat (KÖTELEZŐ!)
-nano .env   # vagy: code .env
+# Edit and set passwords (REQUIRED!)
+nano .env   # or: code .env
 
-# Fontos változók:
-# - ENV_DB_PASSWORD: Oracle DB jelszó (min. 12 karakter)
-# - ENV_APEX_ADMIN_PASSWORD: APEX admin jelszó
+# Important variables:
+# - ENV_DB_PASSWORD: Oracle DB password (min. 12 characters)
+# - ENV_APEX_ADMIN_PASSWORD: APEX admin password
 # - ENV_APEX_ADMIN_EMAIL: APEX admin email
 ```
 
-**Jelszó szabályok:**
-- 12-30 karakter
-- Nagybetű + kisbetű + szám + speciális karakter
-- **Tiltott karakterek:** `! # @ $ % ^ & * ( ) [ ] { } | \ ; : ' " < > , . ? /`
-- **Használható:** `~ - _ + =`
+**Password rules:**
+- 12-30 characters
+- Uppercase + lowercase + number + special character
+- **Forbidden characters:** `! # @ $ % ^ & * ( ) [ ] { } | \ ; : ' " < > , . ? /`
+- **Allowed special:** `~ - _ + =`
 
-### 3. Oracle Database kép beszerzése / Get Oracle Database Image
+### 3. Get Oracle Database Image
 
-**A) Oracle Container Registry (leggyorsabb, ajánlott):**
+**A) Oracle Container Registry (fastest, recommended):**
 ```bash
-# Bejelentkezés az Oracle registry-be (ingyenes Oracle fiók kell)
+# Login to Oracle registry (free Oracle account required)
 docker login container-registry.oracle.com
 
-# A kép automatikusan letöltődik az első indításkor
+# Image will be automatically pulled on first start
 ```
-> Regisztráció: https://container-registry.oracle.com - fogadd el a license-t a "Database" szekció alatt.
+> Register at: https://container-registry.oracle.com - accept the license under "Database" section.
 
-**B) Saját build Oracle hivatalos forrásból (audit/compliance):**
+**B) Build from Oracle official source (audit/compliance):**
 ```bash
-# Ez klónozza az Oracle docker-images repót és buildel
+# This clones Oracle docker-images repo and builds
 ./src/scripts/setup/build-oracle-official.sh
 
-# Majd állítsd be a .env fájlban:
+# Then set in .env file:
 # ENV_DB_SOURCE=oracle-github
 # ENV_DB_IMAGE=oracle-db-official:26ai-free
 ```
 
-### 4. Konténerek indítása / Start Containers
+### 4. Start Containers
 
 ```bash
-# Docker használata
+# Using Docker
 docker compose up -d
 
-# VAGY Podman használata
+# OR using Podman
 podman-compose up -d
 ```
 
-### 5. Várakozás az inicializálásra / Wait for Initialization
+### 5. Wait for Initialization
 
-Az első indítás **10-20 percet** vesz igénybe (APEX telepítés).
+First startup takes **10-20 minutes** (APEX installation).
 
 ```bash
-# Logok figyelése
+# Watch logs
 docker compose logs -f
 
-# Vagy csak a szerver logok
+# Or just server logs
 docker logs -f baw-server
 ```
 
-**Sikeres indítás jelei:**
+**Signs of successful startup:**
 ```
 ✓ APEX installation completed
 ✓ ORDS started on port 9443
 ✓ Health server running on port 3000
 ```
 
-### 6. APEX elérése / Access APEX
+### 6. Access APEX
 
-Böngészőben nyisd meg: **https://localhost:9443/ords/apex**
+Open in browser: **https://localhost:9443/ords/apex**
 
-**Első belépés:**
-| Mező | Érték |
-|------|-------|
+**First login:**
+| Field | Value |
+|-------|-------|
 | Workspace | `INTERNAL` |
 | Username | `ADMIN` |
-| Password | `.env` fájlban megadott `ENV_APEX_ADMIN_PASSWORD` |
+| Password | `ENV_APEX_ADMIN_PASSWORD` from `.env` file |
 
-### 7. Hasznos parancsok / Useful Commands
+### 7. Useful Commands
 
 ```bash
-# Konténerek állapota
+# Container status
 docker compose ps
 
-# Adatbázis kapcsolat SQLcl-lel
+# Connect with SQLcl
 docker exec -it baw-server sqlcl
 
-# Adatbázis kapcsolat SQL*Plus-szal
+# Connect with SQL*Plus
 docker exec -it baw-server sqlplus
 
 # Health check
 docker exec -it baw-server healthcheck
 
-# Logok megtekintése
+# View logs
 docker compose logs -f baw-server
 
-# Leállítás
+# Stop
 docker compose down
 
-# Teljes újraindítás (adatok törlése nélkül)
+# Full restart (without data loss)
 docker compose down && docker compose up -d
 
-# Teljes reset (ADATOK TÖRLÉSÉVEL!)
+# Full reset (DATA WILL BE DELETED!)
 docker compose down -v && docker compose up -d
 ```
 
-### Hibaelhárítás / Troubleshooting
+### Troubleshooting
 
-| Probléma | Megoldás |
-|----------|----------|
-| "Port already in use" | `sudo lsof -i :1521` és állítsd le a foglalt szolgáltatást |
-| APEX nem elérhető | Várj még néhány percet, nézd a logokat |
-| "ORA-" hibák | Ellenőrizd a jelszó szabályokat a `.env` fájlban |
-| Lassú indulás | Első alkalommal normális, utána gyorsabb |
+| Problem | Solution |
+|---------|----------|
+| "Port already in use" | `sudo lsof -i :1521` and stop the blocking service |
+| APEX not accessible | Wait a few more minutes, check logs |
+| "ORA-" errors | Check password rules in `.env` file |
+| Slow startup | Normal on first run, faster afterwards |
 
-### További dokumentáció / More Documentation
+### More Documentation
 
-- **Fő README:** [README.md](../../README.md) (angol)
-- **Magyar README:** [README_HU.md](../../README_HU.md)
-- **Proxmox telepítés:** [docs/PROXMOX_DEPLOYMENT_GUIDE.md](../../docs/PROXMOX_DEPLOYMENT_GUIDE.md)
-- **APEX scriptek:** [oracle/apex/README.md](oracle/apex/README.md)
+- **Main README:** [README.md](../../README.md)
+- **Hungarian README:** [README_HU.md](../../README_HU.md)
+- **Production Deployment:** [docs/PRODUCTION_DEPLOYMENT.md](../../docs/PRODUCTION_DEPLOYMENT.md)
+- **Proxmox Deployment:** [docs/PROXMOX_DEPLOYMENT_GUIDE.md](../../docs/PROXMOX_DEPLOYMENT_GUIDE.md)
 
 ---
 
@@ -194,7 +196,7 @@ src/scripts/
     └── README.md          # Experimental scripts warning
 ```
 
-## 🚀 Quick Start
+## 🚀 Script Quick Reference
 
 ### CLI Tools
 ```bash
@@ -332,5 +334,4 @@ git clone --depth 1 https://github.com/oracle/docker-images.git .oracle-docker-i
 
 ---
 
-**Developed by baw Labs** 🚀
-Code with love ❤️ in Egypt
+**Developed by baw Labs**
