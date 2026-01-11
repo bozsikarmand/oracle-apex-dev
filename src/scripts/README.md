@@ -77,6 +77,21 @@ docker exec -it baw-server apex-start
 docker exec -it baw-server apex-stop
 ```
 
+### Build Oracle Database Image from Source
+```bash
+# Clone Oracle's official docker-images repo and build
+./src/scripts/setup/build-oracle-official.sh
+
+# Build specific version
+./src/scripts/setup/build-oracle-official.sh --version 26ai
+./src/scripts/setup/build-oracle-official.sh --version 21c
+
+# Show available Dockerfiles before building
+./src/scripts/setup/build-oracle-official.sh --info
+```
+
+This script clones [oracle/docker-images](https://github.com/oracle/docker-images) to `.oracle-docker-images/` (gitignored) and builds the database image using Oracle's official Dockerfiles.
+
 ### MCP Server
 ```bash
 # Start MCP server
@@ -143,7 +158,33 @@ print_baw_banner "Your Script Title"
 - `.gitignore` - Excluded directories and files
 - `docker-compose.yml` - Environment configuration
 
+## 📦 External Dependencies (Gitignored)
+
+### `.oracle-docker-images/`
+
+Oracle's official Docker image build scripts. **Not included in git** - cloned on demand.
+
+**Setup:**
+```bash
+# Automatic (recommended) - cloned during build
+./src/scripts/setup/build-oracle-official.sh
+
+# Manual clone
+git clone --depth 1 https://github.com/oracle/docker-images.git .oracle-docker-images
+```
+
+**Why gitignored:**
+- Large repository (~500MB)
+- External dependency - Oracle maintains it
+- Changes frequently - always get latest
+- Contains binaries and large files
+
+**What it provides:**
+- Official Dockerfiles for Oracle Database (Free, XE, EE, SE2)
+- Build scripts maintained by Oracle
+- Full transparency for corporate compliance
+
 ---
 
-**Developed by baw Labs** 🚀  
+**Developed by baw Labs** 🚀
 Code with love ❤️ in Egypt
