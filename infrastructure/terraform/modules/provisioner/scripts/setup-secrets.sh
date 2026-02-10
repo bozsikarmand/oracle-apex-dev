@@ -154,8 +154,17 @@ load_infisical_secrets() {
         exit 1
     }
 
-    # Source the secrets
-    eval "$SECRETS"
+    # Parse secrets safely (line by line, validate KEY=VALUE format)
+    while IFS='=' read -r key value; do
+        # Skip empty lines and comments
+        [[ -z "$key" || "$key" =~ ^# ]] && continue
+        # Validate key is a valid shell variable name
+        if [[ "$key" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
+            export "$key=$value"
+        else
+            log_warn "Skipping invalid key format: $key"
+        fi
+    done <<< "$SECRETS"
 
     # Map to BAW_ variables
     export BAW_DB_PASSWORD="${ORACLE_DB_PASSWORD:-${oracle_db_password:-}}"

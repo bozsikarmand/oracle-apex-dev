@@ -18,8 +18,28 @@ as
   gc_max_secret_length constant number := 64;
   gc_min_token_length constant number := 6;
   gc_max_token_length constant number := 64;
-  -- MFA encryption key - IMPORTANT: Change this in production!
-  gc_mfa_encryption_key constant varchar2(64) := 'MFA_SECRET_KEY_CHANGE_IN_PRODUCTION_32CH';
+  -- Cached MFA encryption key (loaded from LIB_CONFIG table on first use)
+  g_mfa_encryption_key varchar2(64) := null;
+
+  -- Private function to get MFA encryption key from config table
+  function get_mfa_encryption_key return varchar2
+  is
+    l_key varchar2(64);
+  begin
+    if g_mfa_encryption_key is not null then
+      return g_mfa_encryption_key;
+    end if;
+
+    select config_value into l_key
+    from lib_config
+    where config_key = 'MFA_ENCRYPTION_KEY';
+
+    g_mfa_encryption_key := l_key;
+    return l_key;
+  exception
+    when no_data_found then
+      raise_application_error(-20010, 'MFA_ENCRYPTION_KEY not found in LIB_CONFIG table');
+  end get_mfa_encryption_key;
 
   -- Private helper function: convert number to binary
   function to_binary(p_num in number) return varchar2
@@ -247,7 +267,7 @@ as
     l_encrypted_secret varchar2(4000);
   begin
     -- Encrypt the secret before storing
-    l_encrypted_secret := lib_crypto_pkg.encrypt(p_secret, gc_mfa_encryption_key);
+    l_encrypted_secret := lib_crypto_pkg.encrypt(p_secret, get_mfa_encryption_key);
 
     insert into lib_authenticator (user_id, secret)
     values (p_user_id, l_encrypted_secret)

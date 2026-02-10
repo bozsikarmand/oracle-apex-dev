@@ -66,8 +66,8 @@ if [ "$BAW_STARTUP_WAIT_FOR_DB" = "true" ]; then
     WAITED=0
 
     while [ "$WAITED" -lt "$MAX_WAIT" ]; do
-        # With compliant passwords, no encoding needed
-        if echo "SELECT 1 FROM DUAL;" | sql -s "${BAW_DB_USER}/${BAW_DB_PASSWORD}@//${BAW_DB_HOST}:${BAW_DB_PORT}/${BAW_DB_SERVICE}" 2>/dev/null | grep -q "1"; then
+        # Use /nolog with CONNECT to avoid password in ps output
+        if printf 'CONNECT %s/%s@//%s:%s/%s\nSELECT 1 FROM DUAL;\nEXIT;\n' "$BAW_DB_USER" "$BAW_DB_PASSWORD" "$BAW_DB_HOST" "$BAW_DB_PORT" "$BAW_DB_SERVICE" | sql -s /nolog 2>/dev/null | grep -q "1"; then
             echo "Database is ready!"
             break
         fi

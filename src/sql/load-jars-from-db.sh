@@ -170,7 +170,8 @@ load_jars() {
     # Recompile schema to resolve dependencies
     if [ $count -gt 0 ]; then
         log_info "Recompiling schema objects..."
-        sqlplus -s "${WORKSPACE_SCHEMA}/${WORKSPACE_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" << 'EOF'
+        sqlplus -s /nolog << EOF
+CONNECT ${WORKSPACE_SCHEMA}/${WORKSPACE_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}
 SET SERVEROUTPUT ON
 BEGIN
     DBMS_OUTPUT.PUT_LINE('Compiling schema ' || USER);
@@ -189,7 +190,8 @@ EOF
 check_status() {
     log_info "Checking Java objects status..."
 
-    sqlplus -s "${WORKSPACE_SCHEMA}/${WORKSPACE_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" << 'EOF'
+    sqlplus -s /nolog << EOF
+CONNECT ${WORKSPACE_SCHEMA}/${WORKSPACE_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}
 SET PAGESIZE 100
 SET LINESIZE 200
 

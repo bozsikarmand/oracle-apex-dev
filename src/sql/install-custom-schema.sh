@@ -247,8 +247,9 @@ execute_sql_file() {
 
     log_info "Executing: $description (as $schema_user)"
 
-    # Create wrapper that disables prompting and ensures clean exit
+    # Create wrapper with CONNECT inside (password not on command line)
     cat > /tmp/sql_wrapper.sql << EOF
+CONNECT ${schema_user}/${schema_password}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}
 SET DEFINE OFF
 SET FEEDBACK ON
 SET SERVEROUTPUT ON SIZE UNLIMITED
@@ -259,15 +260,12 @@ WHENEVER SQLERROR CONTINUE
 COMMIT;
 EXIT;
 EOF
-
-    # Build connection string
-    # With compliant passwords (only safe characters), no escaping needed
-    local connect_str="${schema_user}/${schema_password}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}"
+    chmod 600 /tmp/sql_wrapper.sql
 
     if [ "$SQL_CMD" = "sql" ]; then
-        sql -s "$connect_str" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
+        sql -s /nolog @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
     else
-        sqlplus -s "$connect_str" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
+        sqlplus -s /nolog @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
     fi
 
     local result=$?
@@ -308,8 +306,11 @@ execute_sql_with_vars() {
     local workspace_schema="${BAW_WORKSPACE_SCHEMA}"
     local container_name="${BAW_CONTAINER_NAME}"
 
-    # Create wrapper with variable definitions
+    # Create wrapper with connection and variable definitions
+    # Password is in the temp file (not on the command line) to avoid ps exposure
     cat > /tmp/sql_wrapper.sql << EOF
+CONNECT ${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}
+
 -- Define substitution variables for migration scripts
 DEFINE lib_password = '${lib_password}'
 DEFINE lib_log_password = '${lib_log_password}'
@@ -326,13 +327,14 @@ WHENEVER SQLERROR CONTINUE
 COMMIT;
 EXIT;
 EOF
+    chmod 600 /tmp/sql_wrapper.sql
 
     log_info "  Connecting as: ${DB_ADMIN_USER}"
 
     if [ "$SQL_CMD" = "sql" ]; then
-        sql -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
+        sql -s /nolog @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
     else
-        sqlplus -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
+        sqlplus -s /nolog @/tmp/sql_wrapper.sql > /tmp/sql_output.log 2>&1
     fi
 
     local result=$?
@@ -536,6 +538,7 @@ install_java_classes() {
                 # Using DBMS_UTILITY.COMPILE_SCHEMA
                 log_info "Recompiling schema objects..."
                 cat > /tmp/recomp.sql << RECOMP_EOF
+CONNECT ${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}
 SET SERVEROUTPUT ON
 BEGIN
     DBMS_OUTPUT.PUT_LINE('Recompiling schema objects for ${BAW_WORKSPACE_SCHEMA}');
@@ -545,7 +548,8 @@ END;
 /
 EXIT;
 RECOMP_EOF
-                sqlplus -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/recomp.sql 2>&1 | tee -a /tmp/recomp.log
+                chmod 600 /tmp/recomp.sql
+                sqlplus -s /nolog @/tmp/recomp.sql 2>&1 | tee -a /tmp/recomp.log
             fi
         done
     else
@@ -603,8 +607,9 @@ execute_sql_as_sysdba() {
     local workspace_schema="${BAW_WORKSPACE_SCHEMA}"
     local container_name="${BAW_CONTAINER_NAME}"
 
-    # Create wrapper with variable definitions
-    cat > /tmp/sql_wrapper_sysdba.sql << EOF
+    # Create wrapper with variable definitions (no credentials on command line)
+    local sysdba_sql_body
+    sysdba_sql_body=$(cat << EOF
 -- Define substitution variables
 DEFINE lib_password = '${lib_password}'
 DEFINE lib_log_password = '${lib_log_password}'
@@ -621,6 +626,7 @@ WHENEVER SQLERROR CONTINUE
 COMMIT;
 EXIT;
 EOF
+)
 
     # Try different SYSDBA connection methods:
     # 1. If running inside Oracle container with ORACLE_SID set, use OS authentication
@@ -631,10 +637,15 @@ EOF
     # Method 1: OS authentication (inside container with ORACLE_SID)
     if [ -n "$ORACLE_SID" ] && [ -n "$ORACLE_HOME" ]; then
         log_info "  Connecting as SYSDBA via OS authentication (ORACLE_SID=$ORACLE_SID)"
+        cat > /tmp/sql_wrapper_sysdba.sql << EOF2
+CONNECT / AS SYSDBA
+${sysdba_sql_body}
+EOF2
+        chmod 600 /tmp/sql_wrapper_sysdba.sql
         if [ "$SQL_CMD" = "sql" ]; then
-            sql -s "/ as sysdba" @/tmp/sql_wrapper_sysdba.sql > /tmp/sql_output.log 2>&1
+            sql -s /nolog @/tmp/sql_wrapper_sysdba.sql > /tmp/sql_output.log 2>&1
         else
-            sqlplus -s "/ as sysdba" @/tmp/sql_wrapper_sysdba.sql > /tmp/sql_output.log 2>&1
+            sqlplus -s /nolog @/tmp/sql_wrapper_sysdba.sql > /tmp/sql_output.log 2>&1
         fi
         sysdba_result=$?
     fi
@@ -646,10 +657,15 @@ EOF
         local sys_password="${BAW_SYS_PASSWORD:-${DB_PASSWORD}}"
 
         log_info "  Connecting as SYSDBA via network (SYS user)"
+        cat > /tmp/sql_wrapper_sysdba.sql << EOF2
+CONNECT sys/${sys_password}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE} AS SYSDBA
+${sysdba_sql_body}
+EOF2
+        chmod 600 /tmp/sql_wrapper_sysdba.sql
         if [ "$SQL_CMD" = "sql" ]; then
-            sql -s "sys/${sys_password}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE} as sysdba" @/tmp/sql_wrapper_sysdba.sql > /tmp/sql_output.log 2>&1
+            sql -s /nolog @/tmp/sql_wrapper_sysdba.sql > /tmp/sql_output.log 2>&1
         else
-            sqlplus -s "sys/${sys_password}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE} as sysdba" @/tmp/sql_wrapper_sysdba.sql > /tmp/sql_output.log 2>&1
+            sqlplus -s /nolog @/tmp/sql_wrapper_sysdba.sql > /tmp/sql_output.log 2>&1
         fi
         sysdba_result=$?
     fi
@@ -792,6 +808,7 @@ compile_invalid_objects() {
     log_info "Final recompilation of all invalid objects in ${BAW_WORKSPACE_SCHEMA} schema..."
 
     cat > /tmp/compile_invalid.sql << EOF
+CONNECT ${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}
 SET SERVEROUTPUT ON SIZE UNLIMITED
 
 BEGIN
@@ -841,11 +858,13 @@ AND object_type LIKE 'JAVA%';
 EXIT;
 EOF
 
+    chmod 600 /tmp/compile_invalid.sql
+
     # Execute as admin user (system) - DBMS_UTILITY.COMPILE_SCHEMA doesn't require SYSDBA
     if [ "$SQL_CMD" = "sql" ]; then
-        sql -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/compile_invalid.sql > /tmp/sql_output.log 2>&1
+        sql -s /nolog @/tmp/compile_invalid.sql > /tmp/sql_output.log 2>&1
     else
-        sqlplus -s "${DB_ADMIN_USER}/${CONN_DB_PASSWORD}@//${DB_HOST}:${DB_PORT}/${DB_SERVICE}" @/tmp/compile_invalid.sql > /tmp/sql_output.log 2>&1
+        sqlplus -s /nolog @/tmp/compile_invalid.sql > /tmp/sql_output.log 2>&1
     fi
 
     local result=$?
