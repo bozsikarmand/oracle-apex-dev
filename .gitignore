@@ -260,3 +260,6 @@ Dockerfile copy
 src/scripts/docker/
 
 .github/copilot-instructions.md
+
+# Local Claude Code settings
+.claude/settings.local.json
