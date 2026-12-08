@@ -144,7 +144,7 @@ docker compose down -v && docker compose up -d
 ### More Documentation
 
 - **Main README:** [README.md](../../README.md)
-- **Hungarian README:** [README_HU.md](../../README_HU.md)
+- **Hungarian README:** [README.hu.md](../../README.hu.md)
 - **Production Deployment:** [docs/en/PRODUCTION_DEPLOYMENT.md](../../docs/en/PRODUCTION_DEPLOYMENT.md)
 - **Proxmox Deployment:** [docs/en/PROXMOX_DEPLOYMENT_GUIDE.md](../../docs/en/PROXMOX_DEPLOYMENT_GUIDE.md)
 

@@ -16,6 +16,6 @@
 
 | Topic | English | Magyar |
 |-------|---------|--------|
-| Getting Started | [README](../README.md) | [README_HU](../README_HU.md) |
+| Getting Started | [README](../README.md) | [README.hu](../README.hu.md) |
 | Scripts | [src/scripts/README](../src/scripts/README.md) | [src/scripts/README_HU](../src/scripts/README_HU.md) |
 | Terraform | [infrastructure/terraform/README_EN](../infrastructure/terraform/README_EN.md) | [infrastructure/terraform/README](../infrastructure/terraform/README.md) |
