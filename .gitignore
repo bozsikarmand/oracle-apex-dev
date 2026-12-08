@@ -263,3 +263,6 @@ src/scripts/docker/
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# Local Claude Code notes
+CLAUDE.md
